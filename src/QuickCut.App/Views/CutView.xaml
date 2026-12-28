@@ -1,0 +1,591 @@
+<UserControl x:Class="QuickCut.App.Views.CutView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF"
+             xmlns:views="clr-namespace:QuickCut.App.Views"
+             mc:Ignorable="d" d:DesignWidth="1440" d:DesignHeight="860"
+             Background="{DynamicResource WindowBgBrush}"
+             FontFamily="Microsoft YaHei UI, Segoe UI"
+             Focusable="False">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="272" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="392" />
+            </Grid.ColumnDefinitions>
+
+            <!-- ================= 左侧：当前视频信息 / 视频列表 / 入口 ================= -->
+            <Border Grid.Column="0" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- 返回 + 当前视频信息 -->
+                    <StackPanel Grid.Row="0" Margin="12,10,12,4">
+                        <Button Style="{StaticResource GhostButtonStyle}" HorizontalAlignment="Left" Height="32" Padding="8,0" FontSize="12.5"
+                                Command="{Binding BackCommand}" ToolTip="返回首页（会保存当前进度）">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE72B;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" />
+                                <TextBlock Text="返回首页" Margin="7,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Border Style="{StaticResource CardBorderStyle}" Padding="14,12" Margin="0,6,0,0">
+                            <StackPanel>
+                                <TextBlock Text="当前视频" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,6" />
+                                <TextBlock Text="{Binding VideoTitle}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                                           TextWrapping="Wrap" MaxHeight="40" TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding VideoTitle}" />
+                                <TextBlock Text="{Binding VideoMetaText}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,5,0,0"
+                                           TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <Border Style="{StaticResource PillBorderStyle}" Padding="8,2">
+                                        <TextBlock Text="{Binding VideoStatusText}" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{Binding VideoStatusBrush}" />
+                                    </Border>
+                                    <Border Style="{StaticResource PillBorderStyle}" Padding="8,2" Margin="6,0,0,0"
+                                            Background="{DynamicResource WarningSoftBrush}" BorderBrush="{DynamicResource WarningBrush}"
+                                            Visibility="{Binding IsVfr, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="该视频为可变帧率（VFR）：逐帧按真实帧时间戳，导出保持原帧率特性">
+                                        <TextBlock Text="VFR 变帧率" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource WarningBrush}" />
+                                    </Border>
+                                    <TextBlock Text="{Binding VideoIndexText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                               VerticalAlignment="Center" Margin="10,0,0,0" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding VideoErrorText}" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" Margin="0,8,0,0"
+                                           TextWrapping="Wrap" MaxHeight="70" TextTrimming="CharacterEllipsis"
+                                           Visibility="{Binding HasVideoError, Converter={StaticResource BoolToVis}}"
+                                           ToolTip="{Binding VideoErrorText}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 视频列表标题 -->
+                    <TextBlock Grid.Row="1" Style="{StaticResource SectionLabelStyle}" Margin="16,10,16,6">
+                        <Run Text="视频列表" /><Run Text=" · " Foreground="{DynamicResource TextMutedBrush}" /><Run Text="{Binding Videos.Count, Mode=OneWay}" Foreground="{DynamicResource TextMutedBrush}" />
+                    </TextBlock>
+
+                    <!-- 视频列表 -->
+                    <ListBox Grid.Row="2" ItemsSource="{Binding Videos}" SelectedItem="{Binding SelectedVideoRow, Mode=TwoWay}"
+                             Padding="8,0,8,8" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                                <Setter Property="Padding" Value="10,8" />
+                                <Setter Property="Margin" Value="0,0,0,3" />
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="26" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding IndexText}" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                                               VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Margin="2,0,6,0">
+                                        <TextBlock Text="{Binding FileName}" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding FileName}" />
+                                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                            <Ellipse Width="6" Height="6" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding MetaText}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="5,0,0,0" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <Border Grid.Column="2" Style="{StaticResource PillBorderStyle}" Padding="6,1" VerticalAlignment="Center"
+                                            Visibility="{Binding HasClipsBadge, Converter={StaticResource BoolToVis}}"
+                                            Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}">
+                                        <TextBlock Text="{Binding ClipCountText}" FontSize="10.5" Foreground="{DynamicResource AccentHoverBrush}" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <!-- 入口按钮 -->
+                    <Grid Grid.Row="3" Margin="12,6,12,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Style="{StaticResource SecondaryButtonStyle}" Height="36" FontSize="12.5" Padding="6,0"
+                                Command="{Binding OpenTagManagerCommand}" ToolTip="管理标签与标签预设">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8EC;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
+                                <TextBlock Text="标签管理" Margin="7,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Grid.Column="2" Style="{StaticResource SecondaryButtonStyle}" Height="36" FontSize="12.5" Padding="6,0"
+                                Command="{Binding OpenSettingsCommand}" ToolTip="默认目录、播放速度、主题、FFmpeg 路径">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
+                                <TextBlock Text="设置" Margin="7,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- ================= 中间：预览 / 播放控制 / 时间轴 / 标记 ================= -->
+            <Grid Grid.Column="1" Margin="18,12,18,10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- 预览标题行 -->
+                <Grid Grid.Row="0" Margin="2,0,2,8">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding VideoTitle}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis" MaxWidth="520" />
+                        <TextBlock Text="{Binding LoadingText}" FontSize="12" Foreground="{DynamicResource AccentHoverBrush}" Margin="12,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                               Text="时间轴：点击定位 · 拖动播放头 · 拖动 I / O 握柄调整 · 滚轮 ±1 秒" />
+                </Grid>
+
+                <!-- 预览画面 -->
+                <Border Grid.Row="1" Background="{DynamicResource VideoBgBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                        CornerRadius="14" ClipToBounds="True">
+                    <Grid>
+                        <vlc:VideoView x:Name="Video" Background="Transparent" Focusable="False">
+                            <!-- 占位层：仅在无视频或无法播放时显示（LibVLCSharp 会把 Content 叠加在视频画面上方） -->
+                            <Grid IsHitTestVisible="False">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <StackPanel.Style>
+                                        <Style TargetType="StackPanel">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasCurrentVideo}" Value="False">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </StackPanel.Style>
+                                    <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="44" Foreground="{DynamicResource TextMutedBrush}"
+                                               HorizontalAlignment="Center" />
+                                    <TextBlock Text="正在加载预览…" FontSize="13.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,12,0,0"
+                                               HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
+                        </vlc:VideoView>
+                    </Grid>
+                </Border>
+
+                <!-- 播放控制条 -->
+                <Grid Grid.Row="2" Margin="2,12,2,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource SecondaryButtonStyle}" Width="46" Height="34" Padding="0" FontSize="12" FontWeight="SemiBold"
+                                Command="{Binding JumpBackCommand}" ToolTip="快退 1 秒（Shift + ←）" Content="−1s" />
+                        <Button Style="{StaticResource TransportButtonStyle}" Margin="8,0,0,0" Command="{Binding StepBackCommand}"
+                                Content="&#xE76B;" ToolTip="上一帧（←）" />
+                        <Button Style="{StaticResource PlayButtonStyle}" Margin="8,0" Command="{Binding PlayPauseCommand}"
+                                Content="{Binding PlayGlyph}" ToolTip="{Binding PlayTooltip}" />
+                        <Button Style="{StaticResource TransportButtonStyle}" Command="{Binding StepForwardCommand}"
+                                Content="&#xE76C;" ToolTip="下一帧（→）" />
+                        <Button Style="{StaticResource SecondaryButtonStyle}" Width="46" Height="34" Padding="0" FontSize="12" FontWeight="SemiBold"
+                                Margin="8,0,0,0" Command="{Binding JumpForwardCommand}" ToolTip="快进 1 秒（Shift + →）" Content="+1s" />
+
+                        <Border Width="1" Height="22" Background="{DynamicResource BorderBrush}" Margin="14,0" VerticalAlignment="Center" />
+                        <ComboBox Width="84" Height="34" ItemsSource="{Binding SpeedLabels}" SelectedIndex="{Binding SelectedSpeedIndex, Mode=TwoWay}"
+                                  ToolTip="播放速度（仅影响预览，不影响导出）" />
+                    </StackPanel>
+
+                    <!-- 时间显示 -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding CurrentTimeText}" Style="{StaticResource MonoTextStyle}" FontSize="19" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text=" / " FontSize="14" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding DurationText}" Style="{StaticResource MonoTextStyle}" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- 时间轴 -->
+                <views:TimelineControl x:Name="Timeline" Grid.Row="3" Height="96" Margin="0,6,0,0"
+                                       DurationMs="{Binding DurationMs}" CurrentMs="{Binding CurrentTimeMs}"
+                                       InPointMs="{Binding InPointMs}" OutPointMs="{Binding OutPointMs}"
+                                       KeyframesMs="{Binding KeyframesMs}" />
+
+                <!-- 标记状态行 -->
+                <Grid Grid.Row="4" Margin="2,4,2,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Style="{StaticResource PillBorderStyle}" Padding="9,4" Background="{DynamicResource InfoSoftBrush}" BorderBrush="{DynamicResource InPointBrush}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="I" FontWeight="Bold" FontSize="11.5" Foreground="{DynamicResource InPointBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text=" 入点 " FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding InPointText}" Style="{StaticResource MonoTextStyle}" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                <Button Style="{StaticResource GhostButtonStyle}" Width="20" Height="20" Padding="0" Margin="6,0,0,0" FontSize="10"
+                                        Content="&#xE711;" FontFamily="Segoe MDL2 Assets" Command="{Binding ClearInCommand}" ToolTip="清除入点" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource PillBorderStyle}" Padding="9,4" Margin="8,0,0,0" Background="{DynamicResource DangerSoftBrush}" BorderBrush="{DynamicResource OutPointBrush}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="O" FontWeight="Bold" FontSize="11.5" Foreground="{DynamicResource OutPointBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text=" 出点 " FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding OutPointText}" Style="{StaticResource MonoTextStyle}" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                <Button Style="{StaticResource GhostButtonStyle}" Width="20" Height="20" Padding="0" Margin="6,0,0,0" FontSize="10"
+                                        Content="&#xE711;" FontFamily="Segoe MDL2 Assets" Command="{Binding ClearOutCommand}" ToolTip="清除出点" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource PillBorderStyle}" Padding="9,4" Margin="8,0,0,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="区间 " FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding RangeDurationText}" Style="{StaticResource MonoTextStyle}" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                               Text="{Binding SelectionHint}" TextTrimming="CharacterEllipsis" MaxWidth="420" />
+                </Grid>
+            </Grid>
+
+            <!-- ================= 右侧：待导出片段列表 ================= -->
+            <Border Grid.Column="2" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Margin="16,14,16,8">
+                        <TextBlock Text="{Binding ClipsHeaderText}" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="{Binding ClipStatusLine}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" />
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Text="Enter 确认后只加入此列表，不会立即导出；点击「完成当前视频」才批量导出。" />
+                    </StackPanel>
+
+                    <ListBox Grid.Row="1" ItemsSource="{Binding Clips}" Padding="12,4,8,8" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.CanContentScroll="False">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0,0,4,10" />
+                                <Setter Property="Background" Value="Transparent" />
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                        CornerRadius="13" Padding="10" MouseLeftButtonDown="ClipCard_MouseLeftButtonDown" Cursor="Hand"
+                                        ToolTip="点击卡片：把预览定位到该片段的开始位置">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="104" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <!-- 缩略图 -->
+                                            <Border Width="104" Height="60" CornerRadius="8" Background="{DynamicResource VideoBgBrush}" ClipToBounds="True"
+                                                    VerticalAlignment="Top">
+                                                <Grid>
+                                                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                                    <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="20" Foreground="{DynamicResource TextMutedBrush}"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                               Visibility="{Binding HasThumbnail, Converter={StaticResource InverseBoolToVis}}" />
+                                                </Grid>
+                                            </Border>
+
+                                            <!-- 文本信息 -->
+                                            <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                                                <Grid>
+                                                    <TextBlock Text="{Binding NumberText}" FontFamily="Consolas" FontSize="12" FontWeight="Bold"
+                                                               Foreground="{DynamicResource AccentHoverBrush}" VerticalAlignment="Center" />
+                                                    <Border HorizontalAlignment="Right" Style="{StaticResource PillBorderStyle}" Padding="7,2"
+                                                            Background="{Binding StatusSoftBrush}" BorderBrush="{Binding StatusBrush}">
+                                                        <TextBlock Text="{Binding StatusText}" FontSize="10.5" FontWeight="SemiBold" Foreground="{Binding StatusBrush}" />
+                                                    </Border>
+                                                </Grid>
+                                                <TextBlock Text="{Binding FileName}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           TextTrimming="CharacterEllipsis" Margin="0,5,0,0" ToolTip="{Binding FileName}" />
+                                                <TextBlock Text="{Binding RangeText}" Style="{StaticResource MonoTextStyle}" FontSize="11"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding RangeText}" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <!-- 标签 -->
+                                        <ItemsControl ItemsSource="{Binding Tags}" Margin="0,8,0,0" Visibility="{Binding HasTags, Converter={StaticResource BoolToVis}}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border CornerRadius="9" Padding="7,2" Margin="0,0,5,4" BorderThickness="1"
+                                                            Background="{DynamicResource Surface2Brush}" BorderBrush="{Binding Brush}">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Ellipse Width="6" Height="6" Fill="{Binding Brush}" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding Name}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" Margin="5,0,0,0" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <TextBlock Text="{Binding KeyframeNote}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,4,0,0"
+                                                   TextWrapping="Wrap" Visibility="{Binding IsKeyframeSnapped, Converter={StaticResource BoolToVis}}" />
+
+                                        <Border Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" Background="{DynamicResource DangerSoftBrush}"
+                                                CornerRadius="8" Padding="8,6" Margin="0,6,0,0" ToolTip="{Binding ErrorText}">
+                                            <TextBlock Text="{Binding ErrorText}" FontSize="11.5" Foreground="{DynamicResource DangerBrush}"
+                                                       TextWrapping="Wrap" MaxHeight="64" TextTrimming="CharacterEllipsis" />
+                                        </Border>
+
+                                        <!-- 卡片操作 -->
+                                        <Grid Margin="0,8,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Style="{StaticResource DangerButtonStyle}" Height="28" Padding="10,0" FontSize="11.5"
+                                                    Content="重新导出" Command="{Binding DataContext.RetryClipCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}"
+                                                    ToolTip="只重新导出这个片段（Stream Copy）" />
+                                            <Button Grid.Column="1" Style="{StaticResource GhostButtonStyle}" Height="28" Padding="8,0" FontSize="11.5" Content="定位"
+                                                    Command="{Binding DataContext.SelectClipCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" ToolTip="把预览定位到此片段开始处" />
+                                            <Button Grid.Column="3" Style="{StaticResource GhostButtonStyle}" Height="28" Width="28" Padding="0" FontSize="11"
+                                                    Command="{Binding DataContext.DeleteClipCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" ToolTip="删除片段（编号不重排）">
+                                                <TextBlock Text="&#xE74D;" FontFamily="Segoe MDL2 Assets" FontSize="12" />
+                                            </Button>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <!-- 空状态 -->
+                    <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="30,0,30,40"
+                                Visibility="{Binding HasNoClips, Converter={StaticResource BoolToVis}}" IsHitTestVisible="False">
+                        <TextBlock Text="&#xE8C6;" FontFamily="Segoe MDL2 Assets" FontSize="34" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                        <TextBlock Text="还没有片段" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,12,0,0" HorizontalAlignment="Center" />
+                        <TextBlock FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,8,0,0" TextAlignment="Center" TextWrapping="Wrap" LineHeight="19"
+                                   Text="播放或逐帧浏览视频，按 I 标记入点、O 标记出点，再按 Enter 选标签并确认片段。" />
+                    </StackPanel>
+
+                    <!-- 底部提示 -->
+                    <Border Grid.Row="2" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="16,10">
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" LineHeight="18"
+                                   Text="导出使用 FFmpeg Stream Copy：保持原编码 / 音轨 / 帧率，不重新编码；起止点向外对齐关键帧，实际范围见卡片说明。" />
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- ================= 底部：快捷键提示 / 状态 / 完成按钮 ================= -->
+        <Border Grid.Row="1" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
+            <Grid Margin="16,8,16,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- 快捷键提示 -->
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                        <Border Style="{StaticResource KbdStyle}"><TextBlock Text="Space" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" /></Border>
+                        <TextBlock Text="播放/暂停" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+
+                        <Border Style="{StaticResource KbdStyle}"><TextBlock Text="I" FontSize="10.5" Foreground="{DynamicResource InPointBrush}" FontWeight="Bold" /></Border>
+                        <TextBlock Text="入点" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+
+                        <Border Style="{StaticResource KbdStyle}"><TextBlock Text="O" FontSize="10.5" Foreground="{DynamicResource OutPointBrush}" FontWeight="Bold" /></Border>
+                        <TextBlock Text="出点" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+
+                        <Border Style="{StaticResource KbdStyle}"><TextBlock Text="Enter" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" /></Border>
+                        <TextBlock Text="确认片段" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+
+                        <Border Style="{StaticResource KbdStyle}"><TextBlock Text="Esc" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" /></Border>
+                        <TextBlock Text="取消标记" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+
+                        <Border Style="{StaticResource KbdStyle}"><TextBlock Text="← →" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" /></Border>
+                        <TextBlock Text="逐帧" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+
+                        <Border Style="{StaticResource KbdStyle}"><TextBlock Text="Shift+← →" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" /></Border>
+                        <TextBlock Text="±1 秒" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding StatusMessage}" FontSize="12.5" Foreground="{Binding StatusBrush}" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding StatusMessage}" />
+                </StackPanel>
+
+                <!-- 处理状态 -->
+                <TextBlock Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="18,0,18,0" FontSize="12"
+                           Foreground="{DynamicResource TextSecondaryBrush}" Text="{Binding ClipStatusLine}" />
+
+                <!-- 完成当前视频 -->
+                <Button Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}" Height="44" Padding="20,0" Command="{Binding CompleteVideoCommand}"
+                        ToolTip="检查片段 / 输出目录 / 文件名冲突后，按列表顺序批量导出；全部成功后自动进入下一个视频">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
+                        <TextBlock Text="完成当前视频" Margin="9,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Border>
+
+        <!-- ================= 轻提示 Toast ================= -->
+        <Border Grid.Row="0" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,14,0,0" Panel.ZIndex="30"
+                Background="{DynamicResource Surface2Brush}" BorderBrush="{Binding ToastBrush}" BorderThickness="1" CornerRadius="12"
+                Padding="16,11" IsHitTestVisible="False" Visibility="{Binding ShowToast, Converter={StaticResource BoolToVis}}">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{Binding ToastBrush}" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding ToastText}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="9,0,0,0"
+                           VerticalAlignment="Center" MaxWidth="820" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </Border>
+
+        <!-- ================= 导出进度遮罩 ================= -->
+        <Grid Grid.Row="0" Grid.RowSpan="2" Panel.ZIndex="40" Visibility="{Binding IsExporting, Converter={StaticResource BoolToVis}}">
+            <Border Background="{DynamicResource OverlayBackdropBrush}" />
+            <Border Style="{StaticResource CardBorderStyle}" Width="600" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="28,24">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <Border Width="36" Height="36" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1">
+                            <TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="{DynamicResource AccentHoverBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="正在导出片段（Stream Copy）" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock Text="保持原视频 / 音频编码与画质，不重新编码；先写临时文件，校验通过后才改为正式文件名" FontSize="11.5"
+                                       Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <TextBlock Text="{Binding ExportStatusText}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                               Margin="0,18,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding ExportStatusText}" />
+                    <TextBlock Text="{Binding ExportFileName}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0"
+                               TextTrimming="CharacterEllipsis" />
+
+                    <Grid Margin="0,16,0,0">
+                        <TextBlock Text="当前片段" Style="{StaticResource SectionLabelStyle}" />
+                        <TextBlock Text="{Binding ExportDetailText}" Style="{StaticResource SectionLabelStyle}" HorizontalAlignment="Right" FontWeight="Normal" />
+                    </Grid>
+                    <ProgressBar Value="{Binding ExportClipPercent, Mode=OneWay}" Maximum="100" Height="10" Margin="0,6,0,0" />
+
+                    <TextBlock Text="总进度" Style="{StaticResource SectionLabelStyle}" Margin="0,14,0,0" />
+                    <ProgressBar Value="{Binding ExportOverallPercent, Mode=OneWay}" Maximum="100" Height="10" Margin="0,6,0,0" />
+
+                    <Grid Margin="0,20,0,0">
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="380"
+                                   Text="取消导出只会停止尚未完成的任务：当前片段安全停止并清理临时文件，已成功导出的片段不会被删除。" />
+                        <Button HorizontalAlignment="Right" Style="{StaticResource DangerButtonStyle}" Content="取消导出（剩余任务）"
+                                Command="{Binding CancelExportCommand}" IsEnabled="{Binding CanCancelExport}" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ================= 导出结果面板（有失败/取消时） ================= -->
+        <Grid Grid.Row="0" Grid.RowSpan="2" Panel.ZIndex="45" Visibility="{Binding ShowExportResult, Converter={StaticResource BoolToVis}}">
+            <Border Background="{DynamicResource OverlayBackdropBrush}" />
+            <Border Style="{StaticResource CardBorderStyle}" Width="680" MaxHeight="640" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="28,24">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Orientation="Horizontal">
+                        <Border Width="36" Height="36" CornerRadius="10" Background="{DynamicResource WarningSoftBrush}" BorderBrush="{DynamicResource WarningBrush}" BorderThickness="1">
+                            <TextBlock Text="&#xE7BA;" FontFamily="Segoe MDL2 Assets" FontSize="15" Foreground="{DynamicResource WarningBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding ExportResultTitle}" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock Text="{Binding ExportResultSummary}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <Border Grid.Row="1" Visibility="{Binding HasAdjustedNames, Converter={StaticResource BoolToVis}}" Background="{DynamicResource InfoSoftBrush}"
+                            BorderBrush="{DynamicResource InfoBrush}" BorderThickness="1" CornerRadius="9" Padding="10,8" Margin="0,14,0,0">
+                        <TextBlock Text="{Binding ExportResultAdjustedText}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                    </Border>
+
+                    <TextBlock Grid.Row="2" Style="{StaticResource SectionLabelStyle}" Margin="0,16,0,6" Text="未成功的片段（可单独重新导出）" />
+
+                    <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" MaxHeight="250" MinHeight="60">
+                        <ItemsControl ItemsSource="{Binding ExportFailures}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                            CornerRadius="10" Padding="12,9" Margin="0,0,4,7">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding NumberText}" FontFamily="Consolas" FontSize="12" FontWeight="Bold"
+                                                               Foreground="{DynamicResource AccentHoverBrush}" />
+                                                    <TextBlock Text="{Binding FileName}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                                                               Margin="8,0,0,0" TextTrimming="CharacterEllipsis" MaxWidth="380" />
+                                                    <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{DynamicResource WarningBrush}" Margin="8,0,0,0" />
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding ErrorText}" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap"
+                                                           MaxHeight="48" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" ToolTip="{Binding ErrorText}" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Style="{StaticResource SecondaryButtonStyle}" Height="30" Padding="12,0" FontSize="12"
+                                                    VerticalAlignment="Center" Content="重新导出"
+                                                    Command="{Binding DataContext.RetryFailedItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <Grid Grid.Row="4" Margin="0,18,0,0">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Style="{StaticResource PrimaryButtonStyle}" Height="40" Padding="16,0" Content="{Binding RetryAllText}"
+                                    Command="{Binding RetryAllFailedCommand}" Visibility="{Binding HasExportFailures, Converter={StaticResource BoolToVis}}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Style="{StaticResource GhostButtonStyle}" Height="40" Content="关闭" Command="{Binding CloseExportResultCommand}"
+                                    ToolTip="关闭面板，留在当前视频" />
+                            <Button Style="{StaticResource SecondaryButtonStyle}" Height="40" Margin="8,0,0,0" Content="{Binding ExportResultNextText}"
+                                    Command="{Binding ExportResultNextCommand}" />
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

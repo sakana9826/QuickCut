@@ -1,0 +1,1141 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using QuickCut.App.ViewModels;
+using QuickCut.App.Views;
+using QuickCut.Core.Models;
+using QuickCut.Core.Services;
+using Serilog;
+
+namespace QuickCut.App.Services;
+
+/// <summary>
+/// 端到端自动化：启动真实的 WPF 窗口，用真实键盘事件（keybd_event）+ 窗口/命令驱动完整流程，
+/// 每个关键界面用屏幕截图留证，最后把 PASS/FAIL 列表写入结果文件并以退出码返回。
+/// 仅在命令行传入 --autotest &lt;scenario&gt; &lt;outDir&gt; 时启用，不参与正常使用流程。
+/// </summary>
+public sealed class AutomationRunner
+{
+    private const byte VK_SHIFT = 0x10, VK_RETURN = 0x0D, VK_ESCAPE = 0x1B, VK_SPACE = 0x20, VK_LEFT = 0x25, VK_RIGHT = 0x27, VK_I = 0x49, VK_O = 0x4F;
+
+    [DllImport("user32.dll")] private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
+    /// <summary>诊断用：列出当前进程拥有的全部顶层/子窗口（类名、标题、父窗口、矩形），用于确认 VLC 视频输出窗口挂在哪里。</summary>
+    private void DumpWindows(string stage)
+    {
+        try
+        {
+            uint myPid = (uint)Environment.ProcessId;
+            int topCount = 0, childCount = 0;
+            Note($"窗口[{stage}] 主播放器 Hwnd=0x{(_vm.Cut.Player?.Hwnd ?? IntPtr.Zero).ToInt64():X}");
+            EnumWindows((h, _) =>
+            {
+                GetWindowThreadProcessId(h, out uint pid);
+                if (pid != myPid) return true;
+                var cls = new StringBuilder(128); GetClassName(h, cls, 128);
+                var title = new StringBuilder(256); GetWindowText(h, title, 256);
+                GetWindowRect(h, out var r);
+                bool vis = IsWindowVisible(h);
+                if (vis && topCount < 12)
+                {
+                    topCount++;
+                    Note($"窗口[{stage}] 顶层 hwnd=0x{h.ToInt64():X} class={cls} title={title} rect=({r.Left},{r.Top})-({r.Right},{r.Bottom}) owner=0x{GetWindow(h, 4).ToInt64():X}");
+                }
+                EnumChildWindows(h, (c, __) =>
+                {
+                    var ccls = new StringBuilder(128); GetClassName(c, ccls, 128);
+                    var ctitle = new StringBuilder(256); GetWindowText(c, ctitle, 256);
+                    GetWindowRect(c, out var cr);
+                    if (IsWindowVisible(c) && childCount < 25)
+                    {
+                        childCount++;
+                        Note($"窗口[{stage}]   子 hwnd=0x{c.ToInt64():X} class={ccls} title={ctitle} parent=0x{GetParent(c).ToInt64():X} rect=({cr.Left},{cr.Top})-({cr.Right},{cr.Bottom})");
+                    }
+                    return true;
+                }, IntPtr.Zero);
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch (Exception ex)
+        {
+            Note("DumpWindows 异常：" + ex.Message);
+        }
+    }
+
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc cb, IntPtr lParam);
+
+    private readonly MainWindow _window;
+    private readonly MainViewModel _vm;
+    private readonly string _scenario;
+    private readonly string _outDir;
+    private readonly List<string> _lines = new();
+    private int _pass, _fail;
+    private Timer? _watchdog;
+    private const int WatchdogMs = 100000;
+
+    public AutomationRunner(MainWindow window, MainViewModel vm, string scenario, string outDir)
+    {
+        _window = window;
+        _vm = vm;
+        _scenario = scenario;
+        _outDir = Path.GetFullPath(outDir);
+        Directory.CreateDirectory(_outDir);
+        Directory.CreateDirectory(Path.Combine(_outDir, "shots"));
+    }
+
+    private void Note(string msg)
+    {
+        string line = $"[{DateTime.Now:HH:mm:ss.fff}] {msg}";
+        _lines.Add(line);
+        Serilog.Log.Logger.Information("[AUTO] {Msg}", msg);
+        try { _watchdog?.Change(WatchdogMs, Timeout.Infinite); } catch { /* 忽略 */ }
+    }
+
+    /// <summary>看门狗：若界面卡死（例如 UI 线程阻塞）导致自动化长时间无进展，把已有结果落盘并强制退出，避免无限挂起。</summary>
+    private void OnWatchdog()
+    {
+        try
+        {
+            var snapshot = new List<string>(_lines);
+            snapshot.Add($"[{DateTime.Now:HH:mm:ss.fff}] FAIL  自动化看门狗：超过 {WatchdogMs / 1000} 秒无任何进展（疑似界面卡死），强制退出");
+            File.WriteAllLines(Path.Combine(_outDir, $"result_{_scenario}.txt"), snapshot, Encoding.UTF8);
+        }
+        catch { /* 忽略 */ }
+        Environment.Exit(3);
+    }
+
+    private void Check(bool cond, string what)
+    {
+        if (cond) { _pass++; Note("PASS  " + what); }
+        else { _fail++; Note("FAIL  " + what); }
+    }
+
+    private async Task<bool> WaitUntilAsync(Func<bool> cond, int timeoutMs, string what, bool reportTimeout = true)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            try { if (cond()) return true; } catch { /* 忽略瞬时异常 */ }
+            await Task.Delay(50);
+        }
+        if (reportTimeout) Check(false, $"等待超时（{timeoutMs}ms）：{what}");
+        return false;
+    }
+
+    private async Task ShotAsync(string name)
+    {
+        await Task.Delay(160);
+        var path = Path.Combine(_outDir, "shots", name + ".png");
+        bool ok = ScreenCapture.CaptureWindow(_window, path);
+        Note((ok ? "SHOT  " : "SHOT-FAIL  ") + name + " [" + ScreenCapture.LastMethod + "]");
+    }
+
+    private async Task ShotAsync(Window window, string name)
+    {
+        await Task.Delay(200);
+        var path = Path.Combine(_outDir, "shots", name + ".png");
+        ScreenCapture.Activate(window);
+        await Task.Delay(220);
+        bool ok = ScreenCapture.CaptureWindow(window, path);
+        Note((ok ? "SHOT  " : "SHOT-FAIL  ") + name + " [" + ScreenCapture.LastMethod + "]");
+    }
+
+    /// <summary>
+    /// 按键的扫描码与是否为扩展键。必须和虚拟键一起给出：像箭头键若以扫描码 0 注入，系统会把它当成另一颗键，
+    /// 甚至在注入方向键的瞬间把按住的 Shift 清掉（实测：Shift+→ 变成单独 →）。
+    /// </summary>
+    private static (byte Scan, bool Extended) ScanOf(byte vk) => vk switch
+    {
+        VK_SPACE => (0x39, false),
+        VK_RETURN => (0x1C, false),
+        VK_ESCAPE => (0x01, false),
+        VK_LEFT => (0x4B, true),
+        VK_RIGHT => (0x4D, true),
+        VK_I => (0x17, false),
+        VK_O => (0x18, false),
+        VK_SHIFT => (0x2A, false),
+        _ => (0, false)
+    };
+
+    private static void RawKey(byte vk, bool up)
+    {
+        var (scan, ext) = ScanOf(vk);
+        uint flags = (up ? 2u : 0u) | (ext ? 1u : 0u);
+        keybd_event(vk == VK_SHIFT ? (byte)0xA0 : vk, scan, flags, UIntPtr.Zero);
+    }
+
+    private static void SendKey(byte vk, params byte[] modifiers)
+    {
+        foreach (var m in modifiers) RawKey(m, false);
+        if (modifiers.Length > 0) Thread.Sleep(25);
+        RawKey(vk, false);
+        Thread.Sleep(35);
+        RawKey(vk, true);
+        for (int i = modifiers.Length - 1; i >= 0; i--) RawKey(modifiers[i], true);
+        if (modifiers.Length > 0) Thread.Sleep(25);
+    }
+
+    /// <summary>
+    /// 带修饰键的异步按键：按下修饰键后让出 UI 线程，等 WPF 真正派发主键事件时修饰键仍处于按下状态。
+    /// 同步版 SendKey 会把按下/抬起全部塞进消息队列，键盘状态表在 WPF 派发前就已被抬起消息刷新，修饰键会“消失”。
+    /// </summary>
+    private async Task KeyChordAsync(byte vk, params byte[] modifiers)
+    {
+        var target = ActiveWindowForInput();
+        ScreenCapture.Activate(target);
+        await Task.Delay(70);
+        foreach (var m in modifiers) RawKey(m, false);
+        await Task.Delay(45);
+        RawKey(vk, false);
+        await Task.Delay(70);
+        RawKey(vk, true);
+        await Task.Delay(25);
+        for (int i = modifiers.Length - 1; i >= 0; i--) RawKey(modifiers[i], true);
+        await Task.Delay(45);
+    }
+
+    private void Key(byte vk, params byte[] modifiers)
+    {
+        var target = ActiveWindowForInput();
+        ScreenCapture.Activate(target);
+        Thread.Sleep(60);
+        SendKey(vk, modifiers);
+    }
+
+    /// <summary>
+    /// 触发“可能弹出模态对话框”的命令：把命令投递到 UI 队列后立刻返回，不占用自动化协程的调用栈。
+    /// 真实用户点击按钮由消息循环发起、不会阻塞；自动化若同步调用会卡在 ShowDialog 的模态循环里，
+    /// 后续“等待窗口 / 点击按钮”的步骤便永远得不到执行。
+    /// </summary>
+    private async Task FireAsync(Action trigger)
+    {
+        _ = _window.Dispatcher.BeginInvoke(trigger, System.Windows.Threading.DispatcherPriority.Normal);
+        await Task.Delay(140);
+    }
+
+    private Window ActiveWindowForInput()
+    {
+        var candidates = Application.Current.Windows.OfType<Window>().Where(w => w.IsVisible && w.IsActive).ToList();
+        return candidates.FirstOrDefault() ?? _window;
+    }
+
+    private async Task<T?> WaitForWindowAsync<T>(int timeoutMs = 6000) where T : Window
+    {
+        T? found = null;
+        await WaitUntilAsync(() =>
+        {
+            found = Application.Current.Windows.OfType<T>().FirstOrDefault(w => w.IsVisible && w.IsLoaded);
+            return found is not null;
+        }, timeoutMs, $"出现窗口 {typeof(T).Name}", reportTimeout: false);
+        return found;
+    }
+
+    private void PrepareWindow()
+    {
+        try
+        {
+            var wa = SystemParameters.WorkArea;
+            _window.WindowState = WindowState.Normal;
+            _window.Width = Math.Min(1480, Math.Max(900, wa.Width - 20));
+            _window.Height = Math.Min(920, Math.Max(600, wa.Height - 20));
+            _window.Left = wa.Left + Math.Max(0, (wa.Width - _window.Width) / 2);
+            _window.Top = wa.Top + Math.Max(0, (wa.Height - _window.Height) / 2);
+            _window.Topmost = true;
+            _window.UpdateLayout();
+
+            var hwnd = new WindowInteropHelper(_window).Handle;
+            // 模拟一次 Alt 按键以解除系统的前台窗口锁定，确保窗口真正激活、能接收键盘输入并显示在最前
+            keybd_event(0x12, 0, 0, UIntPtr.Zero);
+            keybd_event(0x12, 0, 2, UIntPtr.Zero);
+            ShowWindow(hwnd, 9);
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+            _window.Activate();
+            _window.Focus();
+
+            var dpi = VisualTreeHelper.GetDpi(_window);
+            GetWindowRect(hwnd, out var r);
+            Note($"窗口诊断：WorkArea={wa.Width:0}x{wa.Height:0} DIP, DPI={dpi.DpiScaleX:0.##}, Window=({_window.Left:0},{_window.Top:0}) {_window.ActualWidth:0}x{_window.ActualHeight:0} DIP, 物理矩形=({r.Left},{r.Top})-({r.Right},{r.Bottom}), 前台窗口匹配={GetForegroundWindow() == hwnd}");
+        }
+        catch (Exception ex)
+        {
+            Note("PrepareWindow 异常：" + ex.Message);
+        }
+    }
+
+    // =====================================================================
+    public async Task RunAsync()
+    {
+        int exitCode = 0;
+        try
+        {
+            _watchdog = new Timer(_ => OnWatchdog(), null, WatchdogMs, Timeout.Infinite);
+            PrepareWindow();
+            await WaitUntilAsync(() => _vm.IsInitialized, 15000, "应用初始化完成");
+            Note($"场景 {_scenario} 开始；数据目录 {_vm.DataDirectory}");
+
+            switch (_scenario)
+            {
+                case "full": await RunFullAsync(); break;
+                case "dialog": await RunDialogAsync(); break;
+                case "crash_part1": await RunCrashPart1Async(); break;
+                case "crash_verify": await RunCrashVerifyAsync(); break;
+                case "cancel": await RunCancelAsync(); break;
+                default: Check(false, "未知场景：" + _scenario); break;
+            }
+        }
+        catch (Exception ex)
+        {
+            _fail++;
+            Note("FAIL  自动化异常：" + ex);
+        }
+
+        int total = _pass + _fail;
+        Note($"========== 场景 {_scenario} 结束：{_pass}/{total} 通过，{_fail} 失败 ==========");
+        exitCode = _fail == 0 ? 0 : 2;
+
+        try
+        {
+            var resultPath = Path.Combine(_outDir, $"result_{_scenario}.txt");
+            File.WriteAllLines(resultPath, _lines, Encoding.UTF8);
+            File.WriteAllText(Path.Combine(_outDir, $"result_{_scenario}.json"),
+                JsonSerializer.Serialize(new { scenario = _scenario, pass = _pass, fail = _fail, total, lines = _lines },
+                    new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), Encoding.UTF8);
+        }
+        catch { /* 忽略 */ }
+
+        try { await _vm.Cut.ShutdownAsync(); } catch { /* 忽略 */ }
+        Serilog.Log.CloseAndFlush();
+        Environment.Exit(exitCode);
+    }
+
+    // =====================================================================
+    // 场景 1b：片段确认窗的压力验证（确认 / 取消 各一次，验证预览播放器能安全关闭）
+    // =====================================================================
+    private async Task RunDialogAsync()
+    {
+        var home = _vm.Home;
+        var cut = _vm.Cut;
+        string mediaDir = Path.GetFullPath(Environment.GetEnvironmentVariable("QUICKCUT_TEST_MEDIA") ?? Path.Combine(AppContext.BaseDirectory, "testdata"));
+        string outputDir = Path.Combine(_outDir, "output");
+        if (Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
+        home.InputDirectory = mediaDir;
+        home.OutputDirectory = outputDir;
+        await _vm.StartCutAsync();
+        bool entered = await WaitUntilAsync(() => _vm.IsCutPage && cut.CurrentVideo is not null && !cut.IsLoadingVideo, 20000, "进入粗剪页并完成视频分析");
+        if (!entered) return;
+        await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 400, 8000, "自动播放", reportTimeout: false);
+        await Task.Delay(500);
+        Check(cut.IsPlaying, "粗剪页自动播放中");
+        await ShotAsync("dlg_00_cut_playing");
+        DumpWindows("cut_playing");
+
+        // Shift+→ / Shift+← 快进快退 1 秒（真实按键，检查修饰键识别）
+        Key(VK_SPACE);
+        await WaitUntilAsync(() => !cut.IsPlaying, 2500, "测试快进前按 Space 暂停", reportTimeout: false);
+        await Task.Delay(200);
+        long jump0 = cut.CurrentTimeMs;
+        await KeyChordAsync(VK_RIGHT, VK_SHIFT);
+        await Task.Delay(350);
+        Check(Math.Abs(cut.CurrentTimeMs - (jump0 + 1000)) <= 45, $"Shift+→ 快进 1 秒（{jump0} → {cut.CurrentTimeMs}）");
+        await KeyChordAsync(VK_LEFT, VK_SHIFT);
+        await Task.Delay(350);
+        Check(Math.Abs(cut.CurrentTimeMs - jump0) <= 45, $"Shift+← 快退 1 秒（回到 {cut.CurrentTimeMs}，期望约 {jump0}）");
+        Key(VK_SPACE);
+        await WaitUntilAsync(() => cut.IsPlaying, 2500, "继续播放", reportTimeout: false);
+        await Task.Delay(300);
+
+        for (int round = 1; round <= 3; round++)
+        {
+            int expected = cut.Clips.Count + (round == 2 ? 0 : 1);
+            cut.RequestSeek(1000 + round * 200);
+            await Task.Delay(350);
+            Key(VK_I);
+            await Task.Delay(200);
+            cut.RequestSeek(3000 + round * 200);
+            await Task.Delay(350);
+            Key(VK_O);
+            await Task.Delay(200);
+            Key(VK_RETURN);
+            var dlg = await WaitForWindowAsync<ClipConfirmWindow>(4000);
+            Check(dlg is not null, $"第 {round} 次 Enter 打开确认窗");
+            if (dlg is null) return;
+            await Task.Delay(900);
+            if (round == 1) DumpWindows("dialog_open");
+            await ShotAsync(dlg, $"dlg_{round:00}_open");
+            if (round == 2)
+            {
+                dlg.SimulateCancel();
+                await Task.Delay(700);
+                Check(cut.Clips.Count == expected, $"第 {round} 次取消后不新增片段（共 {cut.Clips.Count} 个）");
+            }
+            else
+            {
+                dlg.SimulateConfirm();
+                await WaitUntilAsync(() => cut.Clips.Count == expected, 5000, $"第 {round} 次确认后加入片段列表");
+                Check(cut.Clips.Count == expected, $"第 {round} 次确认成功（共 {cut.Clips.Count} 个）");
+            }
+            await Task.Delay(700);
+            bool dlgGone = Application.Current.Windows.OfType<ClipConfirmWindow>().All(w => !w.IsVisible);
+            Check(dlgGone, $"第 {round} 次确认窗已关闭");
+            await ShotAsync($"dlg_{round:00}_closed");
+        }
+    }
+
+    // =====================================================================
+    // 场景 2：完整流程
+    // =====================================================================
+    private async Task RunFullAsync()
+    {
+        var home = _vm.Home;
+        var cut = _vm.Cut;
+        string mediaDir = Path.GetFullPath(Environment.GetEnvironmentVariable("QUICKCUT_TEST_MEDIA") ?? Path.Combine(AppContext.BaseDirectory, "testdata"));
+        string outputDir = Path.Combine(_outDir, "output");
+        if (Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
+
+        // ---------- 首页 ----------
+        await Task.Delay(400);
+        Check(home.FfmpegOk, "首页检测到可用的 FFmpeg/FFprobe：" + home.FfmpegText);
+        await ShotAsync("01_home_initial");
+
+        home.InputDirectory = mediaDir;
+        home.OutputDirectory = outputDir;
+        home.Recursive = false;
+        await Task.Delay(250);
+        await ShotAsync("02_home_ready");
+        Check(!home.HasError, "首页无错误提示");
+
+        await _vm.StartCutAsync();
+        bool entered = await WaitUntilAsync(() => _vm.IsCutPage && cut.CurrentVideo is not null && !cut.IsLoadingVideo, 20000, "进入粗剪页并完成视频分析");
+        if (!entered) { await ShotAsync("02b_enter_cut_failed"); return; }
+        Check(cut.CurrentVideo!.FileName == "1_重庆旅游.mp4", "自然排序后当前视频为 1_重庆旅游.mp4（实际 " + cut.CurrentVideo!.FileName + "）");
+        await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 500, 8000, "进入粗剪页后自动开始播放");
+        await Task.Delay(450);
+        Check(cut.IsPlaying, "粗剪页正在播放");
+        await ShotAsync("03_cut_playing");
+
+        // ---------- 快捷键：Space 暂停 / 恢复 ----------
+        Key(VK_SPACE);
+        bool paused = await WaitUntilAsync(() => !cut.IsPlaying, 3000, "按 Space 暂停");
+        long tPaused = cut.CurrentTimeMs;
+        await Task.Delay(450);
+        Check(paused && Math.Abs(cut.CurrentTimeMs - tPaused) < 40, $"暂停后时间冻结（{tPaused} → {cut.CurrentTimeMs}）");
+        await ShotAsync("04_cut_paused");
+
+        Key(VK_SPACE);
+        bool resumed = await WaitUntilAsync(() => cut.IsPlaying, 3000, "再按 Space 恢复播放（VLC 暂停后恢复）");
+        long tResume = cut.CurrentTimeMs;
+        await Task.Delay(900);
+        Check(resumed && cut.CurrentTimeMs > tResume + 300, $"恢复播放后时间继续前进（{tResume} → {cut.CurrentTimeMs}）");
+        Key(VK_SPACE);
+        await WaitUntilAsync(() => !cut.IsPlaying, 3000, "再次暂停");
+
+        // ---------- 快捷键：逐帧 ----------
+        long s0 = cut.CurrentTimeMs;
+        Key(VK_RIGHT);
+        await WaitUntilAsync(() => cut.CurrentTimeMs != s0, 2000, "→ 下一帧", reportTimeout: false);
+        long s1 = cut.CurrentTimeMs;
+        Check(s1 > s0 && s1 - s0 <= 120, $"→ 下一帧（{s0} → {s1}，{s1 - s0} ms）");
+        Key(VK_RIGHT);
+        await Task.Delay(260);
+        long s2 = cut.CurrentTimeMs;
+        Check(s2 > s1 && s2 - s1 <= 120, $"→ 再下一帧（{s1} → {s2}）");
+        Key(VK_LEFT);
+        await Task.Delay(260);
+        long s3 = cut.CurrentTimeMs;
+        Check(s3 == s1, $"← 回到上一帧（{s3}，期望 {s1}）");
+
+        // Shift+→ 快进 1 秒 / Shift+← 快退 1 秒
+        long j0 = cut.CurrentTimeMs;
+        await KeyChordAsync(VK_RIGHT, VK_SHIFT);
+        await Task.Delay(300);
+        Check(Math.Abs(cut.CurrentTimeMs - (j0 + 1000)) <= 45, $"Shift+→ 快进 1 秒（{j0} → {cut.CurrentTimeMs}）");
+        await KeyChordAsync(VK_LEFT, VK_SHIFT);
+        await Task.Delay(300);
+        Check(Math.Abs(cut.CurrentTimeMs - j0) <= 45, $"Shift+← 快退 1 秒（回到 {cut.CurrentTimeMs}，期望约 {j0}）");
+
+        // 无入点按 O 应被拒绝
+        Key(VK_O);
+        await Task.Delay(220);
+        Check(cut.OutPointMs is null && cut.StatusMessage.Contains("入点"), "没有入点时按 O 被拒绝并提示：" + cut.StatusMessage);
+
+        // Esc 在没有标记时安全
+        Key(VK_ESCAPE);
+        await Task.Delay(150);
+
+        // ---------- 时间轴拖动逻辑（TimelineControl 调用到的 VM 接口）----------
+        cut.ScrubStart();
+        cut.ScrubTo(1200);
+        cut.ScrubEnd(1250);
+        await Task.Delay(350);
+        Check(Math.Abs(cut.CurrentTimeMs - 1250) <= 1, $"时间轴点击/拖动定位到 1250 ms（实际 {cut.CurrentTimeMs}）");
+        Key(VK_I);
+        await Task.Delay(200);
+        Check(cut.InPointMs == cut.CurrentTimeMs, $"I 设置入点（{cut.InPointMs}）");
+        cut.DragOut(4000);
+        await Task.Delay(120);
+        Check(cut.OutPointMs == 4000, $"拖动出点握柄到 4000 ms（实际 {cut.OutPointMs}）");
+        cut.DragIn(3900);
+        cut.DragIn(5200);
+        await Task.Delay(120);
+        Check(cut.InPointMs == 3999, $"入点握柄不能越过出点（被夹到 {cut.InPointMs}，出点 {cut.OutPointMs}）");
+        cut.DragEnded(3999);
+        await Task.Delay(350);
+        await ShotAsync("05_axis_drag_marked");
+        Key(VK_ESCAPE);
+        await Task.Delay(250);
+        Check(cut.InPointMs is null && cut.OutPointMs is null, "Esc 取消标记（入点、出点清空）");
+
+        // ---------- 标记片段 1 并确认（Enter → 确认窗）----------
+        cut.RequestSeek(2000);
+        await Task.Delay(450);
+        Key(VK_I);
+        await Task.Delay(220);
+        Check(cut.InPointMs == 2000, $"I 入点 = 2000（实际 {cut.InPointMs}）");
+        cut.RequestSeek(6000);
+        await Task.Delay(450);
+        // 出点早于等于入点应被拒绝（先测试把入点往后设的情况放到后面）
+        Key(VK_O);
+        await Task.Delay(220);
+        Check(cut.OutPointMs == 6000 && cut.HasCompleteRange, $"O 出点 = 6000，区间就绪（实际 {cut.OutPointMs}）");
+        await ShotAsync("06_cut_marked");
+
+        Key(VK_RETURN);
+        var dlg = await WaitForWindowAsync<ClipConfirmWindow>(4000);
+        Check(dlg is not null, "Enter 打开片段确认窗口");
+        if (dlg is null) return;
+        var cvm = (ClipConfirmViewModel)dlg.DataContext;
+        await Task.Delay(500);
+        Check(cvm.StartText == "00:00:02.000" && cvm.EndText == "00:00:06.000" && cvm.DurationText.Contains("4.000"),
+            $"确认窗时间信息：{cvm.StartText} – {cvm.EndText}，时长 {cvm.DurationText}");
+        Check(cvm.FileName == "1_重庆旅游_001.mp4", "未选标签时自动文件名 = " + cvm.FileName);
+        Check(cvm.KeyframeNote.Contains("关键帧"), "确认窗展示关键帧说明");
+        Check(!cvm.HasOverlapWarning, "第一个片段没有重叠提示");
+        await ShotAsync(dlg, "07_confirm_dialog");
+
+        var chipScenery = cvm.VisibleTags.FirstOrDefault(c => c.Name == "风景");
+        var chipNight = cvm.VisibleTags.FirstOrDefault(c => c.Name == "夜景");
+        Check(chipScenery is not null && chipNight is not null, "标签选择区包含默认标签 风景 / 夜景");
+        if (chipScenery is not null) chipScenery.IsSelected = true;
+        if (chipNight is not null) chipNight.IsSelected = true;
+        await Task.Delay(200);
+        Check(cvm.FileName == "1_重庆旅游_风景_夜景_001.mp4", "多选标签后自动文件名 = " + cvm.FileName);
+        cvm.TagSearch = "美";
+        await Task.Delay(250);
+        Check(cvm.VisibleTags.Count == 1 && cvm.VisibleTags[0].Name == "美食", $"标签搜索“美”过滤到 {cvm.VisibleTags.Count} 个：{(cvm.VisibleTags.Count > 0 ? cvm.VisibleTags[0].Name : "无")}");
+        await ShotAsync(dlg, "08_confirm_dialog_tags");
+        cvm.TagSearch = "";
+        await Task.Delay(200);
+
+        dlg.SimulateConfirm();
+        await WaitUntilAsync(() => cut.Clips.Count == 1, 4000, "确认后加入待导出片段列表");
+        Check(cut.Clips.Count == 1 && cut.Clips[0].FileName == "1_重庆旅游_风景_夜景_001.mp4", "片段 #001 加入列表：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
+        Check(cut.InPointMs is null && cut.OutPointMs is null, "确认后入出点清空");
+        Check(cut.Clips.Count == 1 && cut.Clips[0].Status == ClipExportStatus.NotExported, "确认后只是待导出状态，尚未导出文件");
+        await WaitUntilAsync(() => cut.Clips.Count > 0 && cut.Clips[0].HasThumbnail, 8000, "片段缩略图生成", reportTimeout: false);
+        await Task.Delay(500);
+        await ShotAsync("09_cut_clip_added");
+
+        // ---------- 片段 2：与 #001 重叠 + 上次标签自动选中 ----------
+        Key(VK_RETURN); // 没有完整标记时按 Enter 不应打开确认窗
+        await Task.Delay(350);
+        Check(Application.Current.Windows.OfType<ClipConfirmWindow>().All(w => !w.IsVisible), "未标记完整区间时 Enter 不打开确认窗");
+        Check(cut.StatusMessage.Contains("入点"), "Enter 未标记时提示：" + cut.StatusMessage);
+
+        cut.RequestSeek(5000);
+        await Task.Delay(450);
+        Key(VK_I);
+        await Task.Delay(220);
+        cut.RequestSeek(8000);
+        await Task.Delay(450);
+        Key(VK_O);
+        await Task.Delay(220);
+        Key(VK_RETURN);
+        var dlg2 = await WaitForWindowAsync<ClipConfirmWindow>(4000);
+        Check(dlg2 is not null, "再次 Enter 打开确认窗");
+        if (dlg2 is not null)
+        {
+            var cvm2 = (ClipConfirmViewModel)dlg2.DataContext;
+            await Task.Delay(450);
+            Check(cvm2.OverlapWarning.Contains("#001"), "重叠提示（允许创建）：" + cvm2.OverlapWarning);
+            bool remembered = cvm2.VisibleTags.Where(c => c.IsSelected).Select(c => c.Name).OrderBy(n => n).SequenceEqual(new[] { "夜景", "风景" }.OrderBy(n => n));
+            Check(remembered, "自动记住了上次选择的标签（风景、夜景）");
+            Check(cvm2.FileName == "1_重庆旅游_风景_夜景_002.mp4", "片段 002 自动文件名 = " + cvm2.FileName);
+            await ShotAsync(dlg2, "10_confirm_overlap");
+            dlg2.SimulateConfirm();
+            await WaitUntilAsync(() => cut.Clips.Count == 2, 4000, "片段 002 加入列表");
+            Check(cut.Clips.Count == 2 && cut.Clips[1].Number == 2, "片段编号按确认顺序递增（002）");
+        }
+
+        // ---------- 删除片段：编号不重排、不重排后续编号 ----------
+        var card2 = cut.Clips.FirstOrDefault(c => c.Number == 2);
+        if (card2 is not null)
+        {
+            await FireAsync(() => cut.DeleteClipCommand.Execute(card2));
+            var msg = await WaitForWindowAsync<MessageWindow>(4000);
+            Check(msg is not null, "删除片段弹出确认对话框");
+            if (msg is not null)
+            {
+                await Task.Delay(250);
+                await ShotAsync(msg, "11_delete_confirm");
+                msg.SimulateCancel();
+                await Task.Delay(350);
+                Check(cut.Clips.Count == 2, "取消删除后片段数量不变");
+            }
+            await FireAsync(() => cut.DeleteClipCommand.Execute(card2));
+            var msg2 = await WaitForWindowAsync<MessageWindow>(4000);
+            if (msg2 is not null)
+            {
+                msg2.SimulateOk();
+                await WaitUntilAsync(() => cut.Clips.Count == 1, 4000, "确认删除后片段移除");
+                Check(cut.Clips.Count == 1 && cut.Clips[0].Number == 1, "删除 #002 后 #001 保持不变");
+            }
+        }
+
+        // ---------- 片段 3：删除后新片段编号继续递增为 003 ----------
+        cut.RequestSeek(9000);
+        await Task.Delay(450);
+        Key(VK_I);
+        await Task.Delay(220);
+        cut.RequestSeek(11000);
+        await Task.Delay(450);
+        Key(VK_O);
+        await Task.Delay(220);
+        Key(VK_RETURN);
+        var dlg3 = await WaitForWindowAsync<ClipConfirmWindow>(4000);
+        if (dlg3 is not null)
+        {
+            var cvm3 = (ClipConfirmViewModel)dlg3.DataContext;
+            await Task.Delay(350);
+            Check(cvm3.ClipNumberText == "#003", "删除后编号不重排，下一个片段为 #003（实际 " + cvm3.ClipNumberText + "）");
+            dlg3.SimulateConfirm();
+            await WaitUntilAsync(() => cut.Clips.Count == 2, 4000, "片段 003 加入列表");
+            Check(cut.Clips.Count == 2 && cut.Clips.Any(c => c.Number == 3) && cut.Clips.All(c => c.Number != 2), "列表为 #001、#003（编号不重排）：" + string.Join(",", cut.Clips.Select(c => c.Number)));
+        }
+        await Task.Delay(600);
+        await ShotAsync("12_cut_before_export");
+
+        // ---------- 完成当前视频：导出全部成功 → 自动进入下一个视频 ----------
+        cut.CompleteVideoCommand.Execute(null);
+        await WaitUntilAsync(() => cut.IsExporting || cut.ShowToast || cut.ShowExportResult, 5000, "点击完成当前视频后开始导出");
+        await Task.Delay(120);
+        await ShotAsync("13_export_progress");
+        await WaitUntilAsync(() => cut.ShowToast && !cut.IsExporting, 30000, "导出完成并出现成功提示");
+        Note("导出提示：" + cut.ToastText);
+        Check(cut.ToastText.Contains("全部成功") && cut.ToastText.Contains("2 个片段"), "成功提示：" + cut.ToastText);
+        await ShotAsync("14_export_success_toast");
+
+        string outFile1 = Path.Combine(outputDir, "1_重庆旅游_风景_夜景_001.mp4");
+        string outFile3 = Path.Combine(outputDir, "1_重庆旅游_风景_夜景_003.mp4");
+        await WaitUntilAsync(() => File.Exists(outFile1) && File.Exists(outFile3), 4000, "输出目录出现两个导出文件");
+        Check(File.Exists(outFile1) && new FileInfo(outFile1).Length > 10_000, "导出文件存在且非空：" + Path.GetFileName(outFile1));
+        Check(File.Exists(outFile3), "导出文件存在：" + Path.GetFileName(outFile3));
+        Check(cut.Videos[0].Status == VideoStatus.Completed, "视频 1 状态 = 已处理");
+        Check(Directory.GetFiles(outputDir, "*.quickcut-tmp-*").Length == 0, "没有残留临时文件");
+
+        bool advanced = await WaitUntilAsync(() => cut.CurrentVideo is not null && cut.CurrentVideo.FileName == "2_葛仙村.mp4" && !cut.IsLoadingVideo, 12000, "自动进入下一个视频 2_葛仙村.mp4");
+        Check(advanced, "导出全部成功后自动进入下一个视频：" + (cut.CurrentVideo?.FileName ?? "无"));
+        if (!advanced) return;
+        await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 300, 8000, "下一个视频自动播放");
+        await Task.Delay(300);
+        await ShotAsync("15_next_video_autoplay");
+
+        // ---------- 视频 2：HEVC + 文件名冲突自动追加后缀、不覆盖 ----------
+        Key(VK_SPACE);
+        await WaitUntilAsync(() => !cut.IsPlaying, 3000, "暂停视频 2");
+        cut.RequestSeek(1000);
+        await Task.Delay(500);
+        Key(VK_I);
+        await Task.Delay(220);
+        cut.RequestSeek(4000);
+        await Task.Delay(500);
+        Key(VK_O);
+        await Task.Delay(220);
+        Key(VK_RETURN);
+        var dlg4 = await WaitForWindowAsync<ClipConfirmWindow>(4000);
+        if (dlg4 is not null)
+        {
+            var cvm4 = (ClipConfirmViewModel)dlg4.DataContext;
+            await Task.Delay(400);
+            // 只保留“风景”：先清空再勾选
+            foreach (var c in cvm4.VisibleTags) c.IsSelected = c.Name == "风景";
+            await Task.Delay(200);
+            Check(cvm4.FileName == "2_葛仙村_风景_001.mp4", "视频 2 片段自动文件名 = " + cvm4.FileName);
+            if (cvm4.HasKeyframeNote) Note("视频 2 关键帧说明：" + cvm4.KeyframeNote.Replace("\n", " "));
+            await ShotAsync(dlg4, "16_hevc_confirm");
+            dlg4.SimulateConfirm();
+            await WaitUntilAsync(() => cut.Clips.Count == 1, 4000, "视频 2 片段加入列表");
+        }
+        // 预先占用目标文件名
+        string conflictName = "2_葛仙村_风景_001.mp4";
+        string conflictFile = Path.Combine(outputDir, conflictName);
+        Directory.CreateDirectory(outputDir);
+        File.WriteAllText(conflictFile, "EXISTING_DO_NOT_OVERWRITE");
+        cut.CompleteVideoCommand.Execute(null);
+        await WaitUntilAsync(() => cut.ShowToast && !cut.IsExporting, 30000, "视频 2 导出完成并出现成功提示");
+        Note("视频 2 导出提示：" + cut.ToastText);
+        Check(cut.ToastText.Contains("改名"), "文件名冲突时提示自动改名：" + cut.ToastText);
+        var clip2 = cut.Clips.FirstOrDefault();
+        Check(clip2 is not null && clip2.FileName == "2_葛仙村_风景_001_2.mp4", "数据库/界面中的片段文件名同步为改名后的 " + (clip2?.FileName ?? "无"));
+        await ShotAsync("17_rename_toast");
+        Check(File.ReadAllText(conflictFile) == "EXISTING_DO_NOT_OVERWRITE", "已存在的同名文件未被覆盖");
+        string renamed = Path.Combine(outputDir, "2_葛仙村_风景_001_2.mp4");
+        Check(File.Exists(renamed) && new FileInfo(renamed).Length > 10_000, "冲突时自动追加后缀生成：" + Path.GetFileName(renamed));
+
+        advanced = await WaitUntilAsync(() => cut.CurrentVideo is not null && cut.CurrentVideo.FileName == "3_山城步道.mov" && !cut.IsLoadingVideo, 12000, "自动进入 3_山城步道.mov");
+        Check(advanced, "视频 2 完成后自动进入 3_山城步道.mov");
+
+        // ---------- 视频 3（MOV）：导出失败 → 结果面板 → 修复后重新导出成功 ----------
+        await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 300, 8000, "视频 3 自动播放");
+        Key(VK_SPACE);
+        await WaitUntilAsync(() => !cut.IsPlaying, 3000, "暂停视频 3");
+        bool added3 = await AddClipAsync(1000, 3000, cvm =>
+        {
+            foreach (var c in cvm.VisibleTags) c.IsSelected = c.Name == "风景";
+        }, "18_mov_confirm");
+        Check(added3 && cut.Clips.Count == 1 && cut.Clips[0].FileName == "3_山城步道_风景_001.mov", "MOV 片段加入：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
+
+        // 让输出目录不可用：把目录挪走，并在原路径放一个同名文件
+        string outputBak = outputDir + "_bak";
+        if (Directory.Exists(outputBak)) Directory.Delete(outputBak, true);
+        Directory.Move(outputDir, outputBak);
+        File.WriteAllText(outputDir, "blocker");
+        cut.CompleteVideoCommand.Execute(null);
+        bool failedShown = await WaitUntilAsync(() => cut.ShowExportResult && !cut.IsExporting, 20000, "导出失败后显示结果面板");
+        Check(failedShown, "输出目录不可用 → 导出失败并显示结果面板");
+        Check(cut.ExportFailures.Count == 1 && cut.RemainingFailedCount == 1, $"结果面板列出失败片段 {cut.ExportFailures.Count} 个");
+        Check(cut.ExportResultSummary.Contains("失败 1"), "结果面板汇总：" + cut.ExportResultSummary.Replace("\n", " "));
+        Check(cut.Videos[2].Status == VideoStatus.CompletedWithErrors, "视频 3 状态 = 有失败片段（" + cut.Videos[2].Status + "）");
+        Check(!File.Exists(Path.Combine(outputDir, "3_山城步道_风景_001.mov")), "失败时不生成伪成功文件");
+        Check(cut.Clips.Count == 1 && cut.Clips[0].Status == ClipExportStatus.Failed && cut.Clips[0].HasError, "片段状态 = 导出失败，带具体错误原因：" + cut.Clips[0].ErrorText);
+        await ShotAsync("19_export_failed_result");
+
+        // 修复输出目录后点击“重新导出未成功的片段”
+        File.Delete(outputDir);
+        Directory.Move(outputBak, outputDir);
+        cut.RetryAllFailedCommand.Execute(null);
+        await WaitUntilAsync(() => cut.IsExporting || cut.ShowToast, 5000, "重新导出开始");
+        await WaitUntilAsync(() => cut.ShowToast && !cut.IsExporting && !cut.ShowExportResult, 30000, "重新导出成功");
+        Note("重新导出提示：" + cut.ToastText);
+        Check(cut.ToastText.Contains("全部成功"), "重试后全部成功：" + cut.ToastText);
+        string outFileMov = Path.Combine(outputDir, "3_山城步道_风景_001.mov");
+        Check(File.Exists(outFileMov) && new FileInfo(outFileMov).Length > 10_000, "MOV 片段导出成功：" + Path.GetFileName(outFileMov));
+        Check(cut.Videos[2].Status == VideoStatus.Completed, "重试成功后视频 3 状态更新为已处理（" + cut.Videos[2].Status + "）");
+
+        advanced = await WaitUntilAsync(() => cut.CurrentVideo is not null && cut.CurrentVideo.FileName == "4_无音轨.mp4" && !cut.IsLoadingVideo, 12000, "自动进入 4_无音轨.mp4");
+        Check(advanced, "视频 3 完成后自动进入 4_无音轨.mp4");
+
+        // ---------- 视频 4（无音轨）：无片段跳过 → 自动下一个 ----------
+        await Task.Delay(500);
+        await FireAsync(() => cut.CompleteVideoCommand.Execute(null));
+        var skipDlg = await WaitForWindowAsync<MessageWindow>(4000);
+        Check(skipDlg is not null, "无片段时点击完成 → 询问是否跳过");
+        if (skipDlg is not null)
+        {
+            await Task.Delay(250);
+            await ShotAsync(skipDlg, "20_skip_no_clips_dialog");
+            skipDlg.SimulateOk();
+        }
+        await WaitUntilAsync(() => cut.Videos[3].Status == VideoStatus.Completed, 4000, "跳过无片段视频后标记为已处理");
+        Check(cut.Videos[3].Status == VideoStatus.Completed, "无片段视频被跳过并标记为已处理");
+        await ShotAsync("21_skip_toast");
+        advanced = await WaitUntilAsync(() => cut.CurrentVideo is not null && cut.CurrentVideo.FileName == "5_变帧率.mp4" && !cut.IsLoadingVideo, 12000, "自动进入 5_变帧率.mp4");
+        Check(advanced, "跳过无片段视频后自动进入下一个 5_变帧率.mp4");
+
+        // ---------- 视频 5（VFR 变帧率）：逐帧 + 导出后全部完成 ----------
+        await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 300, 8000, "视频 5 自动播放");
+        Check(cut.IsVfr, "识别出 5_变帧率.mp4 为 VFR（变帧率）");
+        await ShotAsync("22_vfr_playing");
+        Key(VK_SPACE);
+        await WaitUntilAsync(() => !cut.IsPlaying, 3000, "暂停 VFR 视频");
+        long v0 = cut.CurrentTimeMs;
+        Key(VK_RIGHT);
+        await Task.Delay(320);
+        long v1 = cut.CurrentTimeMs;
+        Key(VK_RIGHT);
+        await Task.Delay(320);
+        long v2 = cut.CurrentTimeMs;
+        Check(v1 > v0 && v2 > v1 && (v1 - v0) <= 200 && (v2 - v1) <= 200, $"VFR 逐帧按真实帧时间戳前进（{v0} → {v1} → {v2}）");
+        Check(cut.StatusMessage.Contains("变帧率"), "VFR 逐帧状态提示：" + cut.StatusMessage);
+        await ShotAsync("23_vfr_frame_step");
+
+        bool added5 = await AddClipAsync(1000, 3000, cvm =>
+        {
+            foreach (var c in cvm.VisibleTags) c.IsSelected = c.Name == "风景";
+        });
+        Check(added5 && cut.Clips.Count == 1, "VFR 视频片段加入：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
+        cut.CompleteVideoCommand.Execute(null);
+        await WaitUntilAsync(() => cut.ShowToast && !cut.IsExporting, 30000, "VFR 片段导出完成");
+        Note("视频 5 导出提示：" + cut.ToastText);
+        Check(cut.ToastText.Contains("即将进入下一个视频"), "非最后一个视频导出完成后提示进入下一个：" + cut.ToastText);
+        string outFileVfr = Path.Combine(outputDir, "5_变帧率_风景_001.mp4");
+        Check(File.Exists(outFileVfr) && new FileInfo(outFileVfr).Length > 10_000, "VFR 片段导出文件存在：" + Path.GetFileName(outFileVfr));
+        await ShotAsync("24_vfr_export_done");
+        Check(cut.Videos.Take(5).All(v => v.Status == VideoStatus.Completed), "前 5 个视频均为已处理状态：" + string.Join(",", cut.Videos.Select(v => v.Status)));
+        Check(cut.Clips.Count == 1 && cut.Clips[0].Status == ClipExportStatus.Exported, "VFR 片段状态 = 已导出");
+
+        // ---------- 视频 6（MKV）：自然排序 10 排在 5 之后；MKV 流复制导出 → 全部完成 ----------
+        advanced = await WaitUntilAsync(() => cut.CurrentVideo is not null && cut.CurrentVideo.FileName == "10_夜景素材.mkv" && !cut.IsLoadingVideo, 12000, "自然排序进入 10_夜景素材.mkv");
+        Check(advanced, "VFR 视频完成后自动进入 10_夜景素材.mkv（自然排序 5 在 10 之前）：" + (cut.CurrentVideo?.FileName ?? "无"));
+        if (!advanced) return;
+        await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 300, 8000, "视频 6 自动播放");
+        Key(VK_SPACE);
+        await WaitUntilAsync(() => !cut.IsPlaying, 3000, "暂停视频 6");
+        bool added6 = await AddClipAsync(1000, 3000, cvm =>
+        {
+            foreach (var c in cvm.VisibleTags) c.IsSelected = c.Name == "夜景";
+        }, "24b_mkv_confirm");
+        Check(added6 && cut.Clips.Count == 1 && cut.Clips[0].FileName == "10_夜景素材_夜景_001.mkv", "MKV 片段加入（扩展名沿用原视频）：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
+        cut.CompleteVideoCommand.Execute(null);
+        await WaitUntilAsync(() => cut.ShowToast && !cut.IsExporting, 30000, "MKV 片段导出完成");
+        Note("视频 6 导出提示：" + cut.ToastText);
+        Check(cut.ToastText.Contains("全部视频已处理完成"), "最后一个视频导出完成后提示全部处理完成：" + cut.ToastText);
+        string outFileMkv = Path.Combine(outputDir, "10_夜景素材_夜景_001.mkv");
+        Check(File.Exists(outFileMkv) && new FileInfo(outFileMkv).Length > 10_000, "MKV 片段导出文件存在：" + Path.GetFileName(outFileMkv));
+        await ShotAsync("24_all_done_toast");
+        Check(cut.Videos.All(v => v.Status == VideoStatus.Completed), "6 个视频全部为已处理状态：" + string.Join(",", cut.Videos.Select(v => v.Status)));
+        Check(cut.Clips.Count == 1 && cut.Clips[0].Status == ClipExportStatus.Exported, "MKV 片段状态 = 已导出");
+
+        // ---------- 返回首页：统计刷新 ----------
+        _vm.NavigateHome();
+        await WaitUntilAsync(() => !_vm.IsCutPage, 3000, "返回首页");
+        await Task.Delay(700);
+        Check(home.PendingCount == 0 && home.ProcessedCount == 6, $"首页统计刷新：待处理 {home.PendingCount} / 已处理 {home.ProcessedCount} / 片段 {home.ClipCount}");
+        Check(home.ClipCount == 6, $"已确认片段总数 = {home.ClipCount}（期望 6）");
+        await ShotAsync("25_home_completed");
+
+        // ---------- 设置：主题切换 Midnight + 恢复 Dark ----------
+        await FireAsync(() => _ = _vm.ShowSettingsAsync());
+        var settingsWin = await WaitForWindowAsync<SettingsWindow>(5000);
+        Check(settingsWin is not null, "打开设置窗口");
+        if (settingsWin is not null)
+        {
+            var svm = (SettingsViewModel)settingsWin.DataContext;
+            Check(svm.DetectMessage.Contains("FFmpeg"), "设置窗口展示 FFmpeg 状态：" + svm.DetectMessage.Replace("\n", " "));
+            await ShotAsync(settingsWin, "26_settings_dialog");
+            int idxMidnight = svm.ThemeOptions.ToList().FindIndex(t => t.Id == ThemeNames.Midnight);
+            svm.SelectedThemeIndex = idxMidnight;
+            await Task.Delay(150);
+            settingsWin.SimulateSave();
+            await WaitUntilAsync(() => !settingsWin.IsVisible, 4000, "保存设置后关闭窗口");
+            await WaitUntilAsync(() => ThemeManager.Current == ThemeNames.Midnight, 3000, "主题切换为纯黑（OLED）");
+            await Task.Delay(500);
+            Check(ThemeManager.Current == ThemeNames.Midnight && _vm.Settings.Theme == ThemeNames.Midnight, "主题已保存并应用为 Midnight");
+            await ShotAsync("27_home_midnight");
+        }
+        await FireAsync(() => _ = _vm.ShowSettingsAsync());
+        var settingsWin2 = await WaitForWindowAsync<SettingsWindow>(5000);
+        if (settingsWin2 is not null)
+        {
+            var svm2 = (SettingsViewModel)settingsWin2.DataContext;
+            svm2.SelectedThemeIndex = svm2.ThemeOptions.ToList().FindIndex(t => t.Id == ThemeNames.Dark);
+            await Task.Delay(150);
+            settingsWin2.SimulateSave();
+            await WaitUntilAsync(() => ThemeManager.Current == ThemeNames.Dark, 3000, "主题恢复为深色");
+            await Task.Delay(300);
+            Check(_vm.Settings.Theme == ThemeNames.Dark, "主题恢复为 Dark");
+        }
+
+        // ---------- 标签管理：改名、新增、删除、预设 ----------
+        await FireAsync(() => _ = _vm.ShowTagManagerAsync());
+        var tagWin = await WaitForWindowAsync<TagManagerWindow>(5000);
+        Check(tagWin is not null, "打开标签管理窗口");
+        if (tagWin is not null)
+        {
+            var tvm = (TagManagerViewModel)tagWin.DataContext;
+            await Task.Delay(300);
+            Check(tvm.Tags.Count == 11, $"默认 11 个标签（实际 {tvm.Tags.Count}）");
+            // 改名
+            tvm.SelectedTag = tvm.Tags.FirstOrDefault(t => t.Name == "风景");
+            await Task.Delay(120);
+            tvm.EditName = "风景测试";
+            tvm.SaveEditCommand.Execute(null);
+            await WaitUntilAsync(() => tvm.Tags.Any(t => t.Name == "风景测试"), 4000, "标签改名生效");
+            Check(tvm.Tags.Any(t => t.Name == "风景测试"), "标签改名成功：风景 → 风景测试");
+            // 改回
+            tvm.SelectedTag = tvm.Tags.FirstOrDefault(t => t.Name == "风景测试");
+            await Task.Delay(120);
+            tvm.EditName = "风景";
+            tvm.SaveEditCommand.Execute(null);
+            await WaitUntilAsync(() => tvm.Tags.Any(t => t.Name == "风景") && !tvm.Tags.Any(t => t.Name == "风景测试"), 4000, "标签名改回");
+            // 新增
+            tvm.NewTagName = "测试标签";
+            tvm.NewTagColor = tvm.Palette[3];
+            tvm.AddTagCommand.Execute(null);
+            await WaitUntilAsync(() => tvm.Tags.Any(t => t.Name == "测试标签"), 4000, "新增标签生效");
+            Check(tvm.Tags.Count == 12 && tvm.Tags.Any(t => t.Name == "测试标签" && t.ColorHex == tvm.Palette[3].Hex), "新增自定义标签（带所选颜色）");
+            // 预设
+            tvm.NewPresetCommand.Execute(null);
+            tvm.PresetName = "常用组合";
+            foreach (var c in tvm.PresetChips) c.IsSelected = c.Name is "Aload" or "风景";
+            await Task.Delay(150);
+            Check(tvm.PresetChipSummary.Contains("2 个标签"), "预设标签组合摘要：" + tvm.PresetChipSummary);
+            tvm.SavePresetCommand.Execute(null);
+            await WaitUntilAsync(() => tvm.Presets.Any(p => p.Name == "常用组合"), 4000, "保存预设生效");
+            Check(tvm.Presets.Any(p => p.Name == "常用组合"), "保存标签预设「常用组合」");
+            await ShotAsync(tagWin, "28_tag_manager");
+            // 删除新增的标签 → 确认框
+            tvm.SelectedTag = tvm.Tags.FirstOrDefault(t => t.Name == "测试标签");
+            await Task.Delay(120);
+            await FireAsync(() => tvm.DeleteTagCommand.Execute(null));
+            var delDlg = await WaitForWindowAsync<MessageWindow>(4000);
+            Check(delDlg is not null, "删除标签弹出确认框");
+            if (delDlg is not null)
+            {
+                delDlg.SimulateOk();
+                await WaitUntilAsync(() => !tvm.Tags.Any(t => t.Name == "测试标签"), 4000, "删除标签生效");
+                Check(tvm.Tags.Count == 11, "删除自定义标签后恢复 11 个默认标签");
+            }
+            // 删除预设
+            tvm.SelectedPreset = tvm.Presets.FirstOrDefault(p => p.Name == "常用组合");
+            await Task.Delay(150);
+            await FireAsync(() => tvm.DeletePresetCommand.Execute(null));
+            var delDlg2 = await WaitForWindowAsync<MessageWindow>(4000);
+            if (delDlg2 is not null)
+            {
+                delDlg2.SimulateCancel();
+                await Task.Delay(300);
+                Check(tvm.Presets.Any(p => p.Name == "常用组合"), "取消删除预设后预设仍在");
+                await FireAsync(() => tvm.DeletePresetCommand.Execute(null));
+                var delDlg3 = await WaitForWindowAsync<MessageWindow>(4000);
+                if (delDlg3 is not null)
+                {
+                    delDlg3.SimulateOk();
+                    await WaitUntilAsync(() => !tvm.Presets.Any(p => p.Name == "常用组合"), 4000, "删除预设生效");
+                    Check(!tvm.Presets.Any(p => p.Name == "常用组合"), "删除标签预设成功");
+                }
+            }
+            tagWin.SimulateClose();
+            await WaitUntilAsync(() => !tagWin.IsVisible, 4000, "关闭标签管理窗口");
+        }
+    }
+
+    private async Task<bool> AddClipAsync(long inMs, long outMs, Action<ClipConfirmViewModel> beforeConfirm, string? shotName = null)
+    {
+        var cut = _vm.Cut;
+        cut.RequestSeek(inMs);
+        await Task.Delay(500);
+        Key(VK_I);
+        await Task.Delay(240);
+        cut.RequestSeek(outMs);
+        await Task.Delay(500);
+        Key(VK_O);
+        await Task.Delay(240);
+        if (cut.InPointMs != inMs || cut.OutPointMs != outMs)
+        {
+            Check(false, $"标记失败：入点 {cut.InPointMs}（期望 {inMs}）出点 {cut.OutPointMs}（期望 {outMs}）");
+            return false;
+        }
+        Key(VK_RETURN);
+        var dlg = await WaitForWindowAsync<ClipConfirmWindow>(4000);
+        if (dlg is null)
+        {
+            Check(false, "Enter 未打开片段确认窗口");
+            return false;
+        }
+        var cvm = (ClipConfirmViewModel)dlg.DataContext;
+        await Task.Delay(400);
+        beforeConfirm(cvm);
+        await Task.Delay(220);
+        if (shotName is not null) await ShotAsync(dlg, shotName);
+        int before = cut.Clips.Count;
+        dlg.SimulateConfirm();
+        await WaitUntilAsync(() => !dlg.IsVisible, 3000, "确认窗口关闭", reportTimeout: false);
+        return await WaitUntilAsync(() => cut.Clips.Count == before + 1, 4000, "片段加入列表");
+    }
+
+    // =====================================================================
+    // 场景 2：意外退出前的准备（写入进度后强制结束进程）
+    // =====================================================================
+    private async Task RunCrashPart1Async()
+    {
+        var home = _vm.Home;
+        var cut = _vm.Cut;
+        string mediaDir = Path.GetFullPath(Environment.GetEnvironmentVariable("QUICKCUT_TEST_MEDIA") ?? Path.Combine(AppContext.BaseDirectory, "testdata"));
+        string outputDir = Path.Combine(_outDir, "output");
+        home.InputDirectory = mediaDir;
+        home.OutputDirectory = outputDir;
+        home.Recursive = false;
+        await Task.Delay(250);
+        await _vm.StartCutAsync();
+        bool entered = await WaitUntilAsync(() => _vm.IsCutPage && cut.CurrentVideo is not null && !cut.IsLoadingVideo, 20000, "进入粗剪页");
+        if (!entered) return;
+        await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 500, 8000, "自动播放");
+        Check(cut.CurrentVideo!.FileName == "1_重庆旅游.mp4", "当前视频 = 1_重庆旅游.mp4");
+
+        Key(VK_SPACE);
+        await WaitUntilAsync(() => !cut.IsPlaying, 3000, "暂停");
+        cut.RequestSeek(3000);
+        await Task.Delay(500);
+        Key(VK_I);
+        await Task.Delay(240);
+        cut.RequestSeek(7000);
+        await Task.Delay(500);
+        Key(VK_O);
+        await Task.Delay(240);
+        Key(VK_RETURN);
+        var dlg = await WaitForWindowAsync<ClipConfirmWindow>(4000);
+        Check(dlg is not null, "打开确认窗");
+        if (dlg is null) return;
+        await Task.Delay(400);
+        dlg.SimulateConfirm();
+        await WaitUntilAsync(() => cut.Clips.Count == 1, 4000, "片段 001 加入列表");
+        Check(cut.Clips.Count == 1 && cut.Clips[0].FileName == "1_重庆旅游_001.mp4", "片段 001 已落库：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
+        await Task.Delay(1200);
+        await ShotAsync("crash_01_before_kill");
+
+        // 继续播放，设置一个新的入点（未完成出点），等自动保存把播放位置写库后“崩溃”
+        cut.RequestSeek(8000);
+        await Task.Delay(350);
+        Key(VK_SPACE);
+        await WaitUntilAsync(() => cut.IsPlaying, 3000, "恢复播放");
+        await Task.Delay(700);
+        Key(VK_I);
+        await Task.Delay(300);
+        long inPoint = cut.InPointMs ?? -1;
+        Check(inPoint >= 8000, $"崩溃前入点 = {inPoint}");
+        await Task.Delay(2600); // 等待自动保存（每 2 秒）写入播放位置
+        long posAtKill = cut.CurrentTimeMs;
+        File.WriteAllText(Path.Combine(_outDir, "crash_state.json"), JsonSerializer.Serialize(new { inPoint, posAtKill, fileName = cut.CurrentVideo!.FileName }));
+        Note($"模拟强制结束进程：position={posAtKill}, inPoint={inPoint}");
+        File.WriteAllLines(Path.Combine(_outDir, "result_crash_part1.txt"), _lines, Encoding.UTF8);
+        Serilog.Log.CloseAndFlush();
+        Environment.Exit(0); // 不走正常关闭流程：不保存进度、不停止轮询，模拟断电/结束进程
+        await Task.CompletedTask;
+    }
+
+    // =====================================================================
+    // 场景 4：导出中途取消 → 结果面板 → 重试剩余片段（长视频多片段）
+    // =====================================================================
+    private async Task RunCancelAsync()
+    {
+        var home = _vm.Home;
+        var cut = _vm.Cut;
+        string mediaDir = Path.GetFullPath(Environment.GetEnvironmentVariable("QUICKCUT_TEST_MEDIA") ?? Path.Combine(AppContext.BaseDirectory, "testdata"));
+        string outputDir = Path.Combine(_outDir, "output");
+        if (Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
+        home.InputDirectory = mediaDir;
+        home.OutputDirectory = outputDir;
+        await _vm.StartCutAsync();
+        bool entered = await WaitUntilAsync(() => _vm.IsCutPage && cut.CurrentVideo is not null && !cut.IsLoadingVideo && cut.DurationMs > 0, 25000, "进入粗剪页并完成长视频分析");
+        if (!entered) return;
+        Check(cut.DurationMs >= 119000, $"长视频（120 秒）时长解析正确：{cut.DurationMs} ms");
+        await WaitUntilAsync(() => cut.IsPlaying, 8000, "自动播放", reportTimeout: false);
+        Key(VK_SPACE);
+        await WaitUntilAsync(() => !cut.IsPlaying, 3000, "暂停", reportTimeout: false);
+        await Task.Delay(200);
+
+        (long InMs, long OutMs)[] ranges = { (0, 20000), (20000, 40000), (40000, 60000), (60000, 80000) };
+        for (int i = 0; i < ranges.Length; i++)
+        {
+            bool ok = await AddClipAsync(ranges[i].InMs, ranges[i].OutMs, cvm =>
+            {
+                foreach (var c in cvm.VisibleTags) c.IsSelected = c.Name == "风景";
+            }, i == 0 ? "cancel_01_clip_confirm" : null);
+            if (!ok) return;
+        }
+        Check(cut.Clips.Count == 4, $"长视频上确认 4 个片段：{cut.Clips.Count}");
+
+        await FireAsync(() => cut.CompleteVideoCommand.Execute(null));
+        bool exporting = await WaitUntilAsync(() => cut.IsExporting, 4000, "开始批量导出");
+        if (!exporting) return;
+        await Task.Delay(150);
+        await ShotAsync("cancel_02_exporting");
+        Check(cut.CanCancelExport, "导出进行中允许取消");
+        await FireAsync(() => cut.CancelExportCommand.Execute(null));
+        bool stopped = await WaitUntilAsync(() => !cut.IsExporting && cut.ShowExportResult, 15000, "取消后导出结束并显示结果面板");
+        Check(stopped, "取消导出后停止并显示结果面板");
+        if (!stopped) return;
+        Check(cut.ExportResultTitle.Contains("取消"), "结果面板标题 = 导出已取消：" + cut.ExportResultTitle);
+        Note("取消结果汇总：" + cut.ExportResultSummary.Replace("\n", " "));
+        Check(cut.ExportResultSummary.Contains("取消"), "结果汇总包含取消数量：" + cut.ExportResultSummary);
+        var exported = cut.Clips.Where(c => c.Status == ClipExportStatus.Exported).ToList();
+        var cancelled = cut.Clips.Where(c => c.Status == ClipExportStatus.Cancelled).ToList();
+        Check(exported.Count + cancelled.Count == 4 && cancelled.Count >= 1, $"取消后片段状态：已成功 {exported.Count} · 已取消 {cancelled.Count}");
+        Check(cut.Videos[0].Status == VideoStatus.CompletedWithErrors, "取消后视频状态 = 已完成但有片段未导出：" + cut.Videos[0].Status);
+        Check(Directory.GetFiles(outputDir, "*quickcut-tmp*").Length == 0, "取消后不残留任何临时文件");
+        foreach (var c in cut.Clips)
+        {
+            string path = Path.Combine(outputDir, c.FileName);
+            if (c.Status == ClipExportStatus.Exported)
+                Check(File.Exists(path) && new FileInfo(path).Length > 1000, $"已成功导出的片段完整保留：{c.FileName}");
+            else
+                Check(!File.Exists(path), $"未完成/已取消的片段不生成文件：{c.FileName}");
+        }
+        await ShotAsync("cancel_03_result");
+
+        // 重新导出剩余片段
+        await FireAsync(() => cut.RetryAllFailedCommand.Execute(null));
+        await WaitUntilAsync(() => cut.IsExporting || cut.ShowToast, 5000, "重新导出开始", reportTimeout: false);
+        bool retried = await WaitUntilAsync(() => !cut.IsExporting && cut.ShowToast, 40000, "重新导出剩余片段完成");
+        Note("重新导出提示：" + cut.ToastText);
+        Check(retried && cut.ToastText.Contains("全部成功"), "重试剩余片段全部成功：" + cut.ToastText);
+        Check(cut.Clips.All(c => c.Status == ClipExportStatus.Exported), "重试后 4 个片段全部为已导出");
+        Check(cut.Videos[0].Status == VideoStatus.Completed, "重试成功后视频状态 = 已处理");
+        await ShotAsync("cancel_04_retry_done");
+    }
+
+    // =====================================================================
+    // 场景 3：重新启动后恢复未完成项目
+    // =====================================================================
+    private async Task RunCrashVerifyAsync()
+    {
+        var home = _vm.Home;
+        var cut = _vm.Cut;
+        var statePath = Path.Combine(_outDir, "crash_state.json");
+        Check(File.Exists(statePath), "找到崩溃前状态文件");
+        long inPoint = -1, posAtKill = -1;
+        if (File.Exists(statePath))
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(statePath));
+            inPoint = doc.RootElement.GetProperty("inPoint").GetInt64();
+            posAtKill = doc.RootElement.GetProperty("posAtKill").GetInt64();
+        }
+
+        await Task.Delay(300);
+        Check(home.PendingCount == 6 && home.ProcessedCount == 0, $"重启后首页统计：待处理 {home.PendingCount} / 已处理 {home.ProcessedCount}");
+        Check(home.ClipCount == 1, $"重启后首页已确认片段数 = {home.ClipCount}");
+        Check(home.InputDirectory.Length > 0 && home.OutputDirectory.Length > 0, "重启后恢复上次的输入/输出文件夹");
+        await ShotAsync("rec_01_home_after_restart");
+
+        await _vm.StartCutAsync();
+        // 等待分析完成（DurationMs>0）：加载期间会先清空标记再恢复上次的入点/出点，过早断言会读到清空瞬间的 0
+        bool entered = await WaitUntilAsync(() => _vm.IsCutPage && cut.CurrentVideo is not null && !cut.IsLoadingVideo && cut.DurationMs > 0, 20000, "重启后进入粗剪页");
+        if (!entered) return;
+        Check(cut.CurrentVideo!.FileName == "1_重庆旅游.mp4", "恢复上次处理的视频：" + cut.CurrentVideo!.FileName);
+        Check(cut.Clips.Count == 1 && cut.Clips[0].Number == 1 && cut.Clips[0].FileName == "1_重庆旅游_001.mp4", "恢复已确认片段 #001：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
+        Check(cut.Clips.Count == 1 && cut.Clips[0].Status == ClipExportStatus.NotExported, "未导出的片段保持待导出状态");
+        Check(cut.InPointMs == inPoint, $"恢复崩溃前未完成的入点：{cut.InPointMs}（期望 {inPoint}）");
+        Check(cut.OutPointMs is null, "未完成的出点保持为空");
+        Check(cut.CurrentTimeMs >= 8000 && cut.CurrentTimeMs <= posAtKill + 300, $"播放位置恢复到上次自动保存处：{cut.CurrentTimeMs}（崩溃时 {posAtKill}）");
+        await WaitUntilAsync(() => cut.IsPlaying, 6000, "恢复后继续播放");
+        await Task.Delay(400);
+        await ShotAsync("rec_02_cut_restored");
+        // 确认恢复后确实在前进（而不是卡在起点）：等待 1 秒后时间应明显大于恢复起点
+        long pos0 = cut.CurrentTimeMs;
+        await Task.Delay(1000);
+        Check(cut.CurrentTimeMs > pos0 + 400 || cut.CurrentTimeMs >= cut.DurationMs - 50, $"恢复后播放继续前进：{pos0} → {cut.CurrentTimeMs}");
+        await cut.DeactivateAsync();
+        Check(!cut.IsPlaying, "停用粗剪页后播放已停止");
+    }
+}

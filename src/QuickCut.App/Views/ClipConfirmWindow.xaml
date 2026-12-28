@@ -1,0 +1,229 @@
+<Window x:Class="QuickCut.App.Views.ClipConfirmWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF"
+        mc:Ignorable="d"
+        Title="确认片段" Width="1140" Height="780" WindowStartupLocation="CenterOwner"
+        WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" AllowsTransparency="False"
+        Background="{DynamicResource WindowBgBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="Microsoft YaHei UI, Segoe UI" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="46" ResizeBorderThickness="0" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+
+    <Border BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" Background="{DynamicResource WindowBgBrush}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="46" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="66" />
+            </Grid.RowDefinitions>
+
+            <!-- 头部 -->
+            <Grid Grid.Row="0" Background="{DynamicResource SidebarBrush}">
+                <StackPanel Orientation="Horizontal" Margin="20,0,0,0" VerticalAlignment="Center">
+                    <Border Width="24" Height="24" CornerRadius="7" Background="{DynamicResource AccentBrush}">
+                        <TextBlock Text="&#xE8C6;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="确认片段" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="10,0,0,0" VerticalAlignment="Center" />
+                    <Border Style="{StaticResource PillBorderStyle}" Padding="8,2" Margin="10,0,0,0" Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}">
+                        <TextBlock Text="{Binding ClipNumberText}" FontFamily="Consolas" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentHoverBrush}" />
+                    </Border>
+                    <TextBlock Text="{Binding VideoTitle}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="12,0,0,0" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" MaxWidth="520" />
+                </StackPanel>
+                <Button HorizontalAlignment="Right" Style="{StaticResource WindowCloseButtonStyle}" Content="&#xE8BB;" Click="CloseButton_Click"
+                        WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="取消（Esc）" />
+            </Grid>
+
+            <!-- 主体 -->
+            <Grid Grid.Row="1" Margin="22,18,22,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="452" />
+                </Grid.ColumnDefinitions>
+
+                <!-- 左：片段预览 -->
+                <Grid Grid.Column="0" Margin="0,0,18,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Border Grid.Row="0" Background="{DynamicResource VideoBgBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+                        <Grid>
+                            <vlc:VideoView x:Name="PreviewVideo" Background="Transparent" Focusable="False" />
+                            <TextBlock x:Name="PreviewStatusText" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,10"
+                                       FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" IsHitTestVisible="False" />
+                        </Grid>
+                    </Border>
+
+                    <!-- 预览控制 -->
+                    <Grid Grid.Row="1" Margin="2,10,2,0">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="PreviewToggleButton" Style="{StaticResource SecondaryButtonStyle}" Height="34" Padding="12,0" FontSize="12.5"
+                                    Click="PreviewToggleButton_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="PreviewToggleGlyph" Text="&#xE769;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="PreviewToggleText" Text="暂停预览" Margin="7,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <TextBlock Text="循环预览标记区间（仅预览，不导出、不修改原视频）" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                       VerticalAlignment="Center" Margin="12,0,0,0" />
+                        </StackPanel>
+                        <Border HorizontalAlignment="Right" Style="{StaticResource PillBorderStyle}" Padding="9,3" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding RequestedRangeText}" Style="{StaticResource MonoTextStyle}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </Border>
+                    </Grid>
+
+                    <!-- 时间信息 -->
+                    <Grid Grid.Row="2" Margin="0,12,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Style="{StaticResource CardBorderStyle}" Padding="14,10" Background="{DynamicResource SurfaceBrush}">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Border Width="16" Height="16" CornerRadius="4" Background="{DynamicResource InPointBrush}">
+                                        <TextBlock Text="I" FontSize="10" FontWeight="Bold" Foreground="#0E0E14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock Text="开始时间（入点）" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="7,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding StartText}" Style="{StaticResource MonoTextStyle}" FontSize="16" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,6,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}" Padding="14,10" Background="{DynamicResource SurfaceBrush}">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Border Width="16" Height="16" CornerRadius="4" Background="{DynamicResource OutPointBrush}">
+                                        <TextBlock Text="O" FontSize="10" FontWeight="Bold" Foreground="#0E0E14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock Text="结束时间（出点）" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="7,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding EndText}" Style="{StaticResource MonoTextStyle}" FontSize="16" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,6,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="4" Style="{StaticResource CardBorderStyle}" Padding="14,10" Background="{DynamicResource SurfaceBrush}">
+                            <StackPanel>
+                                <TextBlock Text="片段时长" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                <TextBlock Text="{Binding DurationText}" Style="{StaticResource MonoTextStyle}" FontSize="16" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentHoverBrush}" Margin="0,6,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- 关键帧说明 -->
+                    <Border Grid.Row="3" Margin="0,12,0,0" Background="{DynamicResource InfoSoftBrush}" BorderBrush="{DynamicResource InfoBrush}" BorderThickness="1"
+                            CornerRadius="10" Padding="12,9" Visibility="{Binding HasKeyframeNote, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE946;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource InfoBrush}" VerticalAlignment="Top" Margin="0,2,8,0" />
+                            <TextBlock Text="{Binding KeyframeNote}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" MaxWidth="560" LineHeight="19" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 重叠提示 -->
+                    <Border Grid.Row="4" Margin="0,10,0,0" Background="{DynamicResource WarningSoftBrush}" BorderBrush="{DynamicResource WarningBrush}" BorderThickness="1"
+                            CornerRadius="10" Padding="12,9" Visibility="{Binding HasOverlapWarning, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE7BA;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Top" Margin="0,2,8,0" />
+                            <TextBlock Text="{Binding OverlapWarning}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" MaxWidth="560" LineHeight="19" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- 右：文件名 + 标签 -->
+                <Border Grid.Column="1" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="14" Padding="18,16">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Text="片段文件名（自动生成）" Style="{StaticResource SectionLabelStyle}" />
+                        <Border Grid.Row="1" Margin="0,7,0,0" Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1"
+                                CornerRadius="10" Padding="12,10">
+                            <TextBlock Text="{Binding FileName}" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                                       TextWrapping="Wrap" LineHeight="21" ToolTip="{Binding FileName}" />
+                        </Border>
+                        <TextBlock Grid.Row="2" Margin="2,6,0,0" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
+                                   Text="规则：原视频名称_标签1_标签2_编号.扩展名（非法字符会自动清理）" />
+
+                        <Border Grid.Row="3" Height="1" Background="{DynamicResource DividerBrush}" Margin="0,12,0,10" />
+
+                        <!-- 标签头部：预设 + 搜索 -->
+                        <StackPanel Grid.Row="4">
+                            <Grid>
+                                <TextBlock Text="标签（可多选）" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center" />
+                                <ComboBox HorizontalAlignment="Right" Width="212" Height="34" ItemsSource="{Binding Presets}"
+                                          SelectedIndex="{Binding SelectedPresetIndex, Mode=TwoWay}" ToolTip="套用已保存的标签预设"
+                                          DisplayMemberPath="Name" />
+                            </Grid>
+                            <Grid Margin="0,9,0,0">
+                                <TextBox Height="36" Text="{Binding TagSearch, UpdateSourceTrigger=PropertyChanged}" ToolTip="输入关键字搜索标签" />
+                                <TextBlock Text="搜索标签…" FontSize="12.5" Foreground="{DynamicResource TextMutedBrush}" Margin="13,0,0,0"
+                                           VerticalAlignment="Center" IsHitTestVisible="False"
+                                           Visibility="{Binding TagSearch, Converter={StaticResource NullToVisInvert}}" />
+                            </Grid>
+                            <ScrollViewer Margin="0,10,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="230" MinHeight="90">
+                                <ItemsControl ItemsSource="{Binding VisibleTags}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <ToggleButton Style="{StaticResource TagChipStyle}" Content="{Binding Name}"
+                                                          IsChecked="{Binding IsSelected, Mode=TwoWay}" ToolTip="{Binding NameHint}" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                            <TextBlock Text="{Binding NoTagsHint}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                       Visibility="{Binding NoTagsHint, Converter={StaticResource NullToVis}}" />
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="5" Text="{Binding SelectionSummary}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,8,0,0" />
+
+                        <CheckBox Grid.Row="6" Margin="0,10,0,0" Content="记住本次选择（下次自动选中这些标签）" IsChecked="{Binding RememberSelection, Mode=TwoWay}" />
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- 底部按钮 -->
+            <Border Grid.Row="2" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
+                <Grid Margin="22,0,22,0">
+                    <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                               Text="Enter 确认并加入待导出列表 · Esc 取消（保留当前标记）· 确认后不会立即导出，导出在点击「完成当前视频」时进行" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Style="{StaticResource SecondaryButtonStyle}" Height="40" MinWidth="96" Content="取消" IsCancel="True"
+                                Command="{Binding CancelCommand}" />
+                        <Button Style="{StaticResource PrimaryButtonStyle}" Height="40" MinWidth="150" Margin="10,0,0,0" IsDefault="True"
+                                Command="{Binding ConfirmCommand}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="确认添加片段" VerticalAlignment="Center" />
+                                <TextBlock Text="Enter" FontSize="11" Opacity="0.8" Margin="8,1,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

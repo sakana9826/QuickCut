@@ -1,0 +1,27 @@
+# 构建产物
+bin/
+obj/
+artifacts/
+TestResults/
+*.trx
+*.user
+*.suo
+*.userprefs
+.vs/
+.idea/
+
+# 测试素材（本地 / CI 由 scripts/make-test-media.sh 生成，不入库）
+testdata/
+
+# 本地调试、自动化测试输出与临时脚本（不入库）
+tools/
+
+# 项目内工作数据
+.workbuddy/
+
+# 杂项
+*.log
+*.tmp
+*.bak
+Thumbs.db
+Desktop.ini
