@@ -186,7 +186,7 @@ QuickCut.sln
   - `crash_part1` + `crash_verify` 通过（强杀进程模拟断电 → 重启恢复视频、片段、进行中的入点、播放位置并继续播放）
   - `online` 场景（真实公开视频，Bilibili 单视频 **22/22**、Bilibili 双视频队列 **25/25**、TikTok **22/22**、YouTube（手动选 360p）**23/23**）：解析元数据/清晰度 → 下载/合并 → FFprobe 校验 → 进入同一粗剪页播放 → I/O/Enter 原有快捷键打点 → 原有命名与导出 → 自动下载并进入下一个视频
   - `settings_online` 场景 **10/10**（在线设置保存/回显/清除 Cookie）、`online_recover` 场景 **8/8**（重启后恢复队列、缩略图、缓存与粗剪队列）
-  - 发布版（`artifacts\publish\win-x64\QuickCut.exe`，使用随包 yt-dlp）复跑 `online` 22/22、`cancel` 16/16、`dialog` 12/12
+  - 发布版（`artifacts\publish\win-x64\QuickCut.exe`，使用随包 yt-dlp）复跑 `online` 22/22、`cancel` 16/16、`dialog` 12/12；从 GitHub Releases 下载解压的 `v1.1.0` 安装包同样通过 `online` 22/22、`dialog` 12/12、`cancel` 16/16
 - 详细结果、截图清单与开发中定位/修复的典型问题见 [docs/测试报告.md](docs/测试报告.md)。
 
 复现自动化测试（调试版，需先编译）：

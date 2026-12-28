@@ -68,15 +68,21 @@ if (-not (Test-Path (Join-Path $FfmpegDir "ffmpeg.exe")) -or -not (Test-Path (Jo
 }
 
 # 随包携带 yt-dlp（在线视频解析/下载引擎，独立于主程序，可单独升级）
+# 注意：pip 安装生成的 Scripts\yt-dlp.exe 只有约 100 KB，是依赖本机 Python 的启动器，不能单独分发；
+# 这里只接受独立可执行版（官方 standalone 约 23 MB），找不到就下载 GitHub 官方最新版。
 $ytTargetDir = Join-Path $OutputDir "tools\yt-dlp"
 $ytSource = $YtDlpExe
-if ([string]::IsNullOrWhiteSpace($ytSource)) {
-    $candidates = @((Join-Path $env:USERPROFILE ".workbuddy\binaries\python\envs\default\Scripts\yt-dlp.exe"))
+if (-not [string]::IsNullOrWhiteSpace($ytSource) -and -not (Test-Path $ytSource)) {
+    throw "指定的 yt-dlp 不存在：$ytSource"
+}
+if (-not $ytSource) {
+    $candidates = @()
     $cmd = Get-Command yt-dlp.exe -ErrorAction SilentlyContinue
     if ($cmd) { $candidates += $cmd.Source }
-    $ytSource = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    $candidates += (Join-Path $env:USERPROFILE ".workbuddy\binaries\python\envs\default\Scripts\yt-dlp.exe")
+    $ytSource = $candidates | Where-Object { $_ -and (Test-Path $_) -and ((Get-Item $_).Length -ge 5MB) } | Select-Object -First 1
 }
-if (-not $ytSource -or -not (Test-Path $ytSource)) {
+if (-not $ytSource) {
     # 本机没有时尝试从 GitHub 下载官方最新版
     $tmpYt = Join-Path $env:TEMP "yt-dlp-$(Get-Random).exe"
     try {
