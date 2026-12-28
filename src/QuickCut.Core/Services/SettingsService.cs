@@ -61,5 +61,11 @@ public sealed class SettingsService : ISettingsService
         s.FfprobePath = (s.FfprobePath ?? "").Trim().Trim('"');
         s.LastSelectedTagIds ??= new List<string>();
         if (string.IsNullOrWhiteSpace(s.DefaultTagPresetId)) s.DefaultTagPresetId = null;
+        s.OnlineOutputDirectory = PathSafety.NormalizeDirectory(s.OnlineOutputDirectory ?? "");
+        if (s.CacheMaxSizeMb < 0) s.CacheMaxSizeMb = 0;
+        s.YtDlpPath = (s.YtDlpPath ?? "").Trim().Trim('"');
+        s.CookieBrowser = CookieBrowsers.Normalize(s.CookieBrowser);
+        s.CookieFile = (s.CookieFile ?? "").Trim().Trim('"');
+        s.ProxyUrl = (s.ProxyUrl ?? "").Trim();
     }
 }

@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -301,6 +302,9 @@ public sealed class AutomationRunner
                 case "crash_part1": await RunCrashPart1Async(); break;
                 case "crash_verify": await RunCrashVerifyAsync(); break;
                 case "cancel": await RunCancelAsync(); break;
+                case "online": await RunOnlineAsync(); break;
+                case "settings_online": await RunSettingsOnlineAsync(); break;
+                case "online_recover": await RunOnlineRecoverAsync(); break;
                 default: Check(false, "未知场景：" + _scenario); break;
             }
         }
@@ -400,6 +404,327 @@ public sealed class AutomationRunner
             Check(dlgGone, $"第 {round} 次确认窗已关闭");
             await ShotAsync($"dlg_{round:00}_closed");
         }
+    }
+
+    // =====================================================================
+    // 场景 6：在线视频解析 → 下载 → 合并 → 进入同一套粗剪 → 导出（真实链接）
+    // 环境变量：
+    //   QUICKCUT_ONLINE_URL   必填/默认 Bilibili 测试视频
+    //   QUICKCUT_ONLINE_URL2  可选：第二个链接，用于验证“导出后自动下载并进入下一个视频”
+    //   QUICKCUT_ONLINE_FORMAT_HEIGHT 可选：手动选择的清晰度高度（如 360），不填则用默认最佳画质
+    //   QUICKCUT_ONLINE_YTDLP 可选：yt-dlp.exe 路径
+    //   QUICKCUT_ONLINE_PROXY 可选：代理，如 http://127.0.0.1:7890
+    // =====================================================================
+    private async Task RunOnlineAsync()
+    {
+        var online = _vm.Online;
+        var cut = _vm.Cut;
+        string url = Environment.GetEnvironmentVariable("QUICKCUT_ONLINE_URL") ?? "https://www.bilibili.com/video/BV1GJ411x7h7";
+        string? url2 = Environment.GetEnvironmentVariable("QUICKCUT_ONLINE_URL2");
+        string? ytdlp = Environment.GetEnvironmentVariable("QUICKCUT_ONLINE_YTDLP");
+        string? proxy = Environment.GetEnvironmentVariable("QUICKCUT_ONLINE_PROXY");
+        if (!string.IsNullOrWhiteSpace(ytdlp)) _vm.Settings.YtDlpPath = ytdlp.Trim();
+        if (!string.IsNullOrWhiteSpace(proxy)) _vm.Settings.ProxyUrl = proxy.Trim();
+        _vm.ApplyOnlineTools();
+
+        await Task.Delay(300);
+        await ShotAsync("online_00_home_two_entries");
+        Check(_vm.Home.OnlineEntryCommand.CanExecute(null), "首页存在「在线视频粗剪」入口");
+
+        await _vm.NavigateOnlineAsync();
+        await Task.Delay(700);
+        Check(_vm.IsOnlinePage, "进入在线视频页");
+        await ShotAsync("online_01_page");
+
+        bool ytReady = await WaitUntilAsync(() => online.YtDlpOk, 25000, "检测到 yt-dlp：" + online.YtDlpText);
+        if (!ytReady) { Check(false, "yt-dlp 不可用：" + online.YtDlpText); return; }
+
+        // ---------- 解析链接 ----------
+        online.UrlInput = url;
+        await FireAsync(() => online.AddCommand.Execute(null));
+        await Task.Delay(700);
+        bool parsed = await WaitUntilAsync(() => !online.IsBusy && (online.Items.Count >= 1 || online.StatusIsError), 120000, "解析链接并加入队列");
+        var first = online.Items.FirstOrDefault();
+        Check(parsed && first is not null, first is not null
+            ? $"解析成功：{first.PlatformLabel} · 《{first.Title}》 · {first.DurationText} · {first.FormatOptions.Count} 档清晰度"
+            : "解析失败：" + online.StatusMessage);
+        if (first is null) { await ShotAsync("online_02_parse_failed"); return; }
+
+        Check(first.FormatOptions.Count >= 1, $"返回可用清晰度 {first.FormatOptions.Count} 档");
+        Check(first.SelectedFormatIndex == 0 && first.FormatOptions[0].Format.IsBest, $"默认选中最佳画质：{first.FormatLabel}");
+        if (first.FormatOptions.Count > 1) Note("清晰度列表：" + string.Join(" ｜ ", first.FormatOptions.Take(5).Select(f => f.Label)));
+        // 可选：手动切换清晰度，验证“选清晰度”链路
+        string? preferHeight = Environment.GetEnvironmentVariable("QUICKCUT_ONLINE_FORMAT_HEIGHT");
+        if (int.TryParse(preferHeight, out int wantHeight) && wantHeight > 0)
+        {
+            var opt = first.FormatOptions.FirstOrDefault(f => f.Format.Height == wantHeight);
+            if (opt is not null)
+            {
+                first.SelectedFormatOption = opt;
+                await Task.Delay(600);
+                Check(first.SelectedFormatOption?.Format.Height == wantHeight && first.FormatLabel == opt.Label,
+                    $"已手动切换清晰度：{first.FormatLabel}");
+            }
+            else
+            {
+                Note($"未找到 {wantHeight}p 清晰度，仍使用默认：{first.FormatLabel}");
+            }
+        }
+        await WaitUntilAsync(() => first.HasThumbnail, 15000, "封面加载并写入缩略图缓存", reportTimeout: false);
+        await Task.Delay(300);
+        await ShotAsync("online_02_parsed");
+
+        // ---------- 可选：解析第二个链接（先不下载，用于验证自动下一个）----------
+        string? secondId = null;
+        if (!string.IsNullOrWhiteSpace(url2))
+        {
+            online.UrlInput = url2!;
+            await FireAsync(() => online.AddCommand.Execute(null));
+            await Task.Delay(700);
+            bool parsed2 = await WaitUntilAsync(() => !online.IsBusy && (online.Items.Count >= 2 || online.StatusIsError), 120000, "解析第二个链接");
+            var secondItem = online.Items.FirstOrDefault(i => i.Id != first.Id);
+            secondId = secondItem?.Id;
+            Check(parsed2 && secondItem is not null, secondItem is not null
+                ? $"第二个链接解析成功：《{secondItem.Title}》（暂不下载）"
+                : "第二个链接解析失败：" + online.StatusMessage);
+            await ShotAsync("online_03_two_queued");
+        }
+
+        // ---------- 下载并合并（真实进度）----------
+        await FireAsync(() => first.DownloadCommand.Execute(null));
+        await Task.Delay(1200);
+        Check(first.IsDownloading || first.IsCompleted, "点击下载后进入下载状态");
+        await Task.Delay(1500);
+        await ShotAsync("online_04_downloading");
+
+        bool finished = await WaitDownloadAsync(first, 300000);
+        Check(finished && first.IsCompleted, "下载完成：" + (first.IsCompleted
+            ? $"{first.SizeText} · 文件位于下载缓存"
+            : first.ErrorText ?? first.StatusText));
+        if (!first.IsCompleted) { await ShotAsync("online_05_download_failed"); return; }
+
+        // 校验缓存文件真实存在且非空
+        string taskDir = Path.Combine(_vm.DataDirectory, "Cache", "Downloads", first.Id);
+        string? mediaFile = Directory.Exists(taskDir) ? Directory.GetFiles(taskDir, "*", SearchOption.AllDirectories).FirstOrDefault() : null;
+        Check(mediaFile is not null && new FileInfo(mediaFile).Length > 10_000, "下载缓存文件存在且非空：" + (mediaFile ?? "无"));
+        Check(first.CanCut, "下载完成并通过 FFprobe 校验，可用于粗剪");
+        Note("缓存用量：" + online.CacheUsageText);
+        await ShotAsync("online_05_downloaded");
+
+        // ---------- 进入统一粗剪页 ----------
+        await FireAsync(() => online.StartCutCommand.Execute(null));
+        bool entered = await WaitUntilAsync(() => _vm.IsCutPage && cut.CurrentVideo is not null && !cut.IsLoadingVideo, 60000, "下载完成后进入粗剪页");
+        if (!entered) { Check(false, "未进入粗剪页：" + online.StatusMessage); await ShotAsync("online_06_cut_failed"); return; }
+        string firstVideoId = cut.CurrentVideo!.Id;
+        Check(cut.CurrentVideo.IsOnline, "粗剪加载的是在线下载的统一媒体记录：" + cut.CurrentVideo.FileName);
+        Check(!string.IsNullOrWhiteSpace(cut.CurrentVideo.OnlineTaskId) && cut.CurrentVideo.OnlineTaskId == first.Id,
+            "媒体任务正确关联下载任务：" + cut.CurrentVideo.OnlineTaskId);
+        Check(cut.Videos.Count == 1, "粗剪队列与在线队列一致（当前 " + cut.Videos.Count + " 个）");
+
+        bool playing = await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 400, 12000, "在线视频自动播放", reportTimeout: false);
+        Check(playing, "在线视频可在同一播放器中播放（当前 " + cut.CurrentTimeMs + " ms）");
+        await Task.Delay(300);
+        await ShotAsync("online_06_cut_playing");
+
+        Key(VK_SPACE);
+        await WaitUntilAsync(() => !cut.IsPlaying, 3000, "暂停在线视频", reportTimeout: false);
+
+        // ---------- 使用原有快捷键打点 + 确认片段 ----------
+        cut.RequestSeek(1000);
+        await Task.Delay(450);
+        Key(VK_I);
+        await Task.Delay(220);
+        Check(cut.InPointMs == 1000, $"快捷键 I 设置入点 1000ms（实际 {cut.InPointMs}）");
+
+        cut.RequestSeek(3500);
+        await Task.Delay(450);
+        Key(VK_O);
+        await Task.Delay(250);
+        Check(cut.OutPointMs == 3500, $"快捷键 O 设置出点 3500ms（实际 {cut.OutPointMs}）");
+        await ShotAsync("online_07_marked");
+
+        Key(VK_RETURN);
+        var dlg = await WaitForWindowAsync<ClipConfirmWindow>(5000);
+        Check(dlg is not null, "Enter 打开原有片段确认窗口");
+        if (dlg is not null)
+        {
+            var cvm = (ClipConfirmViewModel)dlg.DataContext;
+            await Task.Delay(500);
+            Check(!string.IsNullOrWhiteSpace(cvm.FileName), "自动命名沿用原有规则：" + cvm.FileName);
+            await ShotAsync(dlg, "online_08_confirm");
+            dlg.SimulateConfirm();
+            await WaitUntilAsync(() => cut.Clips.Count == 1, 6000, "片段加入待导出列表");
+            Check(cut.Clips.Count == 1, "在线视频片段已确认（共 " + cut.Clips.Count + " 个）");
+        }
+
+        // ---------- 导出（与本地视频完全一致的 Stream Copy 导出）----------
+        await FireAsync(() => cut.CompleteVideoCommand.Execute(null));
+        await WaitUntilAsync(() => cut.IsExporting || cut.ShowToast || cut.ShowExportResult, 8000, "开始导出", reportTimeout: false);
+        bool exported = await WaitUntilAsync(() => !cut.IsExporting && (cut.ShowToast || cut.ShowExportResult), 120000, "在线视频导出完成");
+        Check(exported && cut.Clips.Count == 1 && cut.Clips[0].Clip.IsExported, "导出成功：" + (cut.ToastText.Length > 0 ? cut.ToastText : cut.StatusMessage));
+        string exportDir = string.IsNullOrWhiteSpace(online.OutputDirectory) ? Path.Combine(_vm.DataDirectory, "Exports") : online.OutputDirectory;
+        string exportedFile = cut.Clips.Count > 0 ? Path.Combine(exportDir, cut.Clips[0].Clip.FileName) : "";
+        Check(exportedFile.Length > 0 && File.Exists(exportedFile) && new FileInfo(exportedFile).Length > 10_000,
+            "导出文件存在且非空：" + exportedFile);
+        Check(cut.CurrentVideo.Status == VideoStatus.Completed, "导出后视频状态 = 已处理（" + cut.CurrentVideo.Status + "）");
+        await ShotAsync("online_09_exported");
+
+        // ---------- 队列下一个：已下载直接进入；未下载先下载 ----------
+        if (secondId is not null)
+        {
+            bool next = await WaitAutoNextAsync(cut, firstVideoId, 300000);
+            Check(next, "导出完成后自动加载下一个在线视频：" + (cut.CurrentVideo?.FileName ?? "无"));
+            if (next)
+            {
+                Check(cut.CurrentVideo!.IsOnline && cut.CurrentVideo.Id != firstVideoId, "已切换到第二个在线视频（" + cut.CurrentVideo.FileName + "）");
+                bool play2 = await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 300, 12000, "第二个在线视频自动播放", reportTimeout: false);
+                Check(play2, "第二个在线视频自动播放");
+                await ShotAsync("online_10_next_video");
+            }
+        }
+        else
+        {
+            bool ended = await WaitUntilAsync(() => cut.StatusMessage.Contains("没有更多") || cut.StatusMessage.Contains("全部"), 8000, "队列结束提示", reportTimeout: false);
+            Check(ended, "单视频队列导出后结束提示：" + cut.StatusMessage);
+            await ShotAsync("online_10_queue_end");
+        }
+    }
+
+    // =====================================================================
+    // 场景 7：设置窗口“在线视频（可选模块）”选项的保存、清除与回显
+    // =====================================================================
+    private async Task RunSettingsOnlineAsync()
+    {
+        await Task.Delay(300);
+        await FireAsync(() => _ = _vm.ShowSettingsAsync());
+        var win = await WaitForWindowAsync<SettingsWindow>(5000);
+        Check(win is not null, "打开设置窗口");
+        if (win is null) return;
+        var svm = (SettingsViewModel)win.DataContext;
+        string cookieFile = Path.Combine(_vm.DataDirectory, "cookies-test.txt");
+        File.WriteAllText(cookieFile, "# Netscape HTTP Cookie File\n");
+        string onlineOut = Path.Combine(_vm.DataDirectory, "OnlineOut");
+        Directory.CreateDirectory(onlineOut);
+        svm.CookieFile = cookieFile;
+        svm.SelectedCookieBrowserIndex = 1;
+        svm.CacheMaxSizeText = "1024";
+        svm.ProxyUrl = "http://127.0.0.1:7890";
+        svm.OnlineOutputDirectory = onlineOut;
+        svm.YtDlpPath = @"C:\tools\yt-dlp.exe";
+        await Task.Delay(200);
+        var sv = FindVisualChild<ScrollViewer>(win);
+        if (sv is not null) { sv.ScrollToEnd(); await Task.Delay(400); }
+        await ShotAsync(win, "settings_online_section");
+        win.SimulateSave();
+        await WaitUntilAsync(() => !win.IsVisible, 4000, "保存在线设置后关闭窗口");
+        await Task.Delay(500);
+        Check(_vm.Settings.CacheMaxSizeMb == 1024, $"缓存上限已保存：{_vm.Settings.CacheMaxSizeMb} MB");
+        Check(_vm.Settings.CookieBrowser == "edge" && _vm.Settings.CookieFile == cookieFile, "Cookie 授权配置已保存（浏览器 + 文件）");
+        Check(_vm.Settings.ProxyUrl == "http://127.0.0.1:7890", "代理配置已保存");
+        Check(_vm.Settings.OnlineOutputDirectory == onlineOut, "在线导出目录已保存");
+        Check(_vm.Settings.YtDlpPath == @"C:\tools\yt-dlp.exe", "yt-dlp 路径已保存");
+
+        await FireAsync(() => _ = _vm.ShowSettingsAsync());
+        var win2 = await WaitForWindowAsync<SettingsWindow>(5000);
+        Check(win2 is not null, "重新打开设置窗口");
+        if (win2 is not null)
+        {
+            var svm2 = (SettingsViewModel)win2.DataContext;
+            Check(svm2.SelectedCookieBrowserIndex == 1 && svm2.CookieFile == cookieFile && svm2.CacheMaxSizeText == "1024",
+                "重新打开设置时回显已保存的在线设置");
+            svm2.ClearCookieCommand.Execute(null);
+            await Task.Delay(200);
+            Check(string.IsNullOrEmpty(svm2.CookieFile) && svm2.SelectedCookieBrowserIndex == 0, "点击“清除已保存的 Cookie 配置”立即清空");
+            var sv2 = FindVisualChild<ScrollViewer>(win2);
+            if (sv2 is not null) { sv2.ScrollToEnd(); await Task.Delay(300); }
+            await ShotAsync(win2, "settings_online_cleared");
+            win2.SimulateSave();
+            await WaitUntilAsync(() => !win2.IsVisible, 4000, "清除 Cookie 后保存");
+            await Task.Delay(500);
+            Check(string.IsNullOrEmpty(_vm.Settings.CookieFile) && string.IsNullOrEmpty(_vm.Settings.CookieBrowser),
+                "清除后的 Cookie 配置已持久化（不再传给 yt-dlp）");
+        }
+    }
+
+    private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T found) return found;
+            var nested = FindVisualChild<T>(child);
+            if (nested is not null) return nested;
+        }
+        return null;
+    }
+
+    // =====================================================================
+    // 场景 8：重启后恢复在线队列与缓存（复用上一次运行的数据目录）
+    // =====================================================================
+    private async Task RunOnlineRecoverAsync()
+    {
+        var online = _vm.Online;
+        var cut = _vm.Cut;
+        string? ytdlp = Environment.GetEnvironmentVariable("QUICKCUT_ONLINE_YTDLP");
+        if (!string.IsNullOrWhiteSpace(ytdlp)) { _vm.Settings.YtDlpPath = ytdlp.Trim(); _vm.ApplyOnlineTools(); }
+        await Task.Delay(300);
+        await _vm.NavigateOnlineAsync();
+        await Task.Delay(900);
+        bool loaded = await WaitUntilAsync(() => online.Items.Count >= 2 && !online.IsBusy, 20000, "重启后恢复在线队列");
+        var items = online.Items.ToList();
+        Check(loaded, $"重启后恢复待处理队列：{items.Count} 个任务");
+        if (!loaded) { await ShotAsync("online_restart_failed"); return; }
+        Check(items.All(i => i.IsCompleted), "已下载任务重启后仍为已完成（命中缓存，不重复下载）");
+        Check(items.All(i => i.FormatOptions.Count >= 1 && i.CanCut), "重启后从持久化记录恢复清晰度与“进入粗剪”能力");
+        Check(items.All(i => i.HasThumbnail), "重启后缩略图缓存仍可显示");
+        Check(online.CacheUsageText.Contains("MB") && online.CacheUsageText.Contains("下载"), "重启后统计缓存用量：" + online.CacheUsageText);
+        await ShotAsync("online_restart_01_queue_restored");
+
+        await FireAsync(() => online.StartCutCommand.Execute(null));
+        bool entered = await WaitUntilAsync(() => _vm.IsCutPage && cut.CurrentVideo is not null && !cut.IsLoadingVideo, 60000, "重启后直接进入粗剪");
+        Check(entered, "重启后点击“开始在线粗剪”进入同一粗剪页");
+        if (entered)
+        {
+            Check(cut.Videos.Count == 2, $"粗剪队列按在线队列顺序加载全部已下载视频（实际 {cut.Videos.Count} 个）");
+            Check(cut.Videos.All(v => v.Video.IsOnline), "加载的视频均标记为在线来源");
+            await Task.Delay(900);
+            await ShotAsync("online_restart_02_cut_restored");
+        }
+    }
+
+    private async Task<bool> WaitDownloadAsync(OnlineItemViewModel item, int timeoutMs)
+    {
+        var sw = Stopwatch.StartNew();
+        long lastNote = -5000;
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            if (item.IsCompleted || item.IsFailed || item.IsCancelled) return true;
+            if (sw.ElapsedMilliseconds - lastNote >= 3000)
+            {
+                lastNote = sw.ElapsedMilliseconds;
+                Note($"下载中：{item.StatusText} {item.ProgressPercent:0}% {item.ProgressDetailText}");
+            }
+            await Task.Delay(200);
+        }
+        return false;
+    }
+
+    private async Task<bool> WaitAutoNextAsync(CutViewModel cut, string firstVideoId, int timeoutMs)
+    {
+        var sw = Stopwatch.StartNew();
+        long lastNote = -5000;
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            if (cut.CurrentVideo is not null && cut.CurrentVideo.Id != firstVideoId && !cut.IsLoadingVideo) return true;
+            if (sw.ElapsedMilliseconds - lastNote >= 3000)
+            {
+                lastNote = sw.ElapsedMilliseconds;
+                Note($"等待下一个在线视频：{cut.StatusMessage}");
+            }
+            await Task.Delay(200);
+        }
+        return false;
     }
 
     // =====================================================================

@@ -67,6 +67,9 @@ public sealed class QuickCutRepository : IQuickCutRepository
                 await cmd.ExecuteNonQueryAsync(ct);
             }
 
+            // 轻量迁移：旧数据库补上在线视频来源相关列（source / online_task_id / platform）
+            await EnsureVideoColumnsAsync(conn, ct);
+
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
 
             await using (var projectCmd = conn.CreateCommand())
@@ -137,7 +140,10 @@ public sealed class QuickCutRepository : IQuickCutRepository
             out_point_ms INTEGER NULL,
             next_clip_number INTEGER NOT NULL DEFAULT 1,
             error_message TEXT NULL,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT 'local',
+            online_task_id TEXT NULL,
+            platform TEXT NULL
         );
         CREATE UNIQUE INDEX IF NOT EXISTS ux_videos_file_path ON videos(file_path COLLATE NOCASE);
 
@@ -202,6 +208,29 @@ public sealed class QuickCutRepository : IQuickCutRepository
 
     private static string NowText() => DateTimeOffset.Now.ToString("O", CultureInfo.InvariantCulture);
 
+    private static async Task EnsureVideoColumnsAsync(SqliteConnection conn, CancellationToken ct)
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var info = conn.CreateCommand())
+        {
+            info.CommandText = "PRAGMA table_info(videos)";
+            await using var r = await info.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct)) existing.Add(r.GetString(1));
+        }
+        foreach (var (name, ddl) in new[]
+                 {
+                     ("source", "ALTER TABLE videos ADD COLUMN source TEXT NOT NULL DEFAULT 'local'"),
+                     ("online_task_id", "ALTER TABLE videos ADD COLUMN online_task_id TEXT NULL"),
+                     ("platform", "ALTER TABLE videos ADD COLUMN platform TEXT NULL")
+                 })
+        {
+            if (existing.Contains(name)) continue;
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = ddl;
+            await alter.ExecuteNonQueryAsync(ct);
+        }
+    }
+
     private static string? DateText(DateTimeOffset? d) => d?.ToString("O", CultureInfo.InvariantCulture);
 
     private static DateTimeOffset ParseDate(string? text)
@@ -254,7 +283,8 @@ public sealed class QuickCutRepository : IQuickCutRepository
         await using (var del = conn.CreateCommand())
         {
             del.Transaction = tx;
-            del.CommandText = "DELETE FROM clips; DELETE FROM videos;";
+            // 切换本地项目时只清理「本地文件夹」来源的视频与片段；在线视频任务及其片段不受影响
+            del.CommandText = "DELETE FROM clips WHERE video_id IN (SELECT id FROM videos WHERE source = 'local'); DELETE FROM videos WHERE source = 'local';";
             await del.ExecuteNonQueryAsync(ct);
         }
         await using (var upd = conn.CreateCommand())
@@ -291,7 +321,8 @@ public sealed class QuickCutRepository : IQuickCutRepository
     private const string VideoSelect = """
         SELECT id, file_path, file_name, base_name, extension, sort_index, duration_ms, video_codec, audio_codec,
                width, height, avg_fps, nominal_fps, is_vfr, file_size_bytes, status, playback_position_ms,
-               in_point_ms, out_point_ms, next_clip_number, error_message, updated_at
+               in_point_ms, out_point_ms, next_clip_number, error_message, updated_at,
+               source, online_task_id, platform
         FROM videos
         """;
 
@@ -318,13 +349,16 @@ public sealed class QuickCutRepository : IQuickCutRepository
         OutPointMs = r.IsDBNull(18) ? null : r.GetInt64(18),
         NextClipNumber = r.GetInt32(19),
         ErrorMessage = r.IsDBNull(20) ? null : r.GetString(20),
-        UpdatedAt = ParseDate(r.IsDBNull(21) ? null : r.GetString(21))
+        UpdatedAt = ParseDate(r.IsDBNull(21) ? null : r.GetString(21)),
+        Source = r.IsDBNull(22) || !string.Equals(r.GetString(22), "online", StringComparison.OrdinalIgnoreCase) ? VideoSource.Local : VideoSource.Online,
+        OnlineTaskId = r.IsDBNull(23) ? null : r.GetString(23),
+        Platform = r.IsDBNull(24) ? null : r.GetString(24)
     };
 
-    public async Task<IReadOnlyList<VideoItem>> GetVideosAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<VideoItem>> GetVideosAsync(VideoSource source = VideoSource.Local, CancellationToken ct = default)
     {
         await using var conn = await OpenAsync(ct);
-        await using var cmd = Cmd(conn, VideoSelect + " ORDER BY sort_index, id");
+        await using var cmd = Cmd(conn, VideoSelect + " WHERE source = $src ORDER BY sort_index, id", ("$src", SourceKey(source)));
         await using var r = await cmd.ExecuteReaderAsync(ct);
         var list = new List<VideoItem>();
         while (await r.ReadAsync(ct)) list.Add(ReadVideo(r));
@@ -339,6 +373,16 @@ public sealed class QuickCutRepository : IQuickCutRepository
         return await r.ReadAsync(ct) ? ReadVideo(r) : null;
     }
 
+    public async Task<VideoItem?> GetVideoByPathAsync(string filePath, CancellationToken ct = default)
+    {
+        await using var conn = await OpenAsync(ct);
+        await using var cmd = Cmd(conn, VideoSelect + " WHERE file_path = $path COLLATE NOCASE", ("$path", filePath));
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        return await r.ReadAsync(ct) ? ReadVideo(r) : null;
+    }
+
+    private static string SourceKey(VideoSource source) => source == VideoSource.Online ? "online" : "local";
+
     public async Task AddVideoAsync(VideoItem v, CancellationToken ct = default)
     {
         await using var conn = await OpenAsync(ct);
@@ -346,9 +390,9 @@ public sealed class QuickCutRepository : IQuickCutRepository
         cmd.CommandText = """
             INSERT INTO videos (id, file_path, file_name, base_name, extension, sort_index, duration_ms, video_codec, audio_codec,
                 width, height, avg_fps, nominal_fps, is_vfr, file_size_bytes, status, playback_position_ms, in_point_ms, out_point_ms,
-                next_clip_number, error_message, updated_at)
+                next_clip_number, error_message, updated_at, source, online_task_id, platform)
             VALUES ($id, $path, $fileName, $base, $ext, $sort, $dur, $vc, $ac, $w, $h, $avgFps, $nomFps, $vfr, $size, $status,
-                $pos, $inp, $outp, $next, $err, $now)
+                $pos, $inp, $outp, $next, $err, $now, $source, $taskId, $platform)
             """;
         AddVideoParams(cmd, v);
         await cmd.ExecuteNonQueryAsync(ct);
@@ -378,6 +422,9 @@ public sealed class QuickCutRepository : IQuickCutRepository
         cmd.Parameters.AddWithValue("$next", v.NextClipNumber);
         cmd.Parameters.AddWithValue("$err", (object?)v.ErrorMessage ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$now", DateText(v.UpdatedAt) ?? NowText());
+        cmd.Parameters.AddWithValue("$source", SourceKey(v.Source));
+        cmd.Parameters.AddWithValue("$taskId", (object?)v.OnlineTaskId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$platform", (object?)v.Platform ?? DBNull.Value);
     }
 
     public async Task UpdateVideoAsync(VideoItem v, CancellationToken ct = default)
@@ -388,7 +435,8 @@ public sealed class QuickCutRepository : IQuickCutRepository
             UPDATE videos SET file_path = $path, file_name = $fileName, base_name = $base, extension = $ext, sort_index = $sort,
                 duration_ms = $dur, video_codec = $vc, audio_codec = $ac, width = $w, height = $h, avg_fps = $avgFps,
                 nominal_fps = $nomFps, is_vfr = $vfr, file_size_bytes = $size, status = $status, playback_position_ms = $pos,
-                in_point_ms = $inp, out_point_ms = $outp, next_clip_number = $next, error_message = $err, updated_at = $now
+                in_point_ms = $inp, out_point_ms = $outp, next_clip_number = $next, error_message = $err, updated_at = $now,
+                source = $source, online_task_id = $taskId, platform = $platform
             WHERE id = $id
             """;
         AddVideoParams(cmd, v);

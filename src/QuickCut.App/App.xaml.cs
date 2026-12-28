@@ -5,10 +5,16 @@ using Microsoft.Extensions.DependencyInjection;
 using QuickCut.App.Services;
 using QuickCut.App.ViewModels;
 using QuickCut.Core.Abstractions;
+using QuickCut.Core.OnlineMedia.Resolver;
+using QuickCut.Core.OnlineMedia.Services;
 using QuickCut.Core.Services;
 using QuickCut.Infrastructure;
 using QuickCut.Infrastructure.Data;
 using QuickCut.Infrastructure.Media;
+using QuickCut.Infrastructure.OnlineMedia.Data;
+using QuickCut.Infrastructure.OnlineMedia.Infrastructure;
+using QuickCut.Infrastructure.OnlineMedia.Resolver;
+using QuickCut.Infrastructure.OnlineMedia.Services;
 using Serilog;
 
 namespace QuickCut.App;
@@ -52,6 +58,30 @@ public partial class App : Application
                 sp.GetRequiredService<IMediaAnalyzer>(),
                 sp.GetRequiredService<ILogger>()));
             services.AddSingleton<ISettingsService>(sp => new SettingsService(sp.GetRequiredService<IQuickCutRepository>()));
+
+            // 在线视频模块（可选模块，独立解析器与独立缓存目录；本地粗剪完全不依赖它）
+            services.AddSingleton<IYtDlpTools>(sp => new YtDlpTools(sp.GetRequiredService<AppPaths>(), sp.GetRequiredService<ILogger>()));
+            services.AddSingleton<IOnlineMediaResolver>(sp => new YtDlpResolver(sp.GetRequiredService<IYtDlpTools>(), sp.GetRequiredService<ILogger>()));
+            services.AddSingleton<IOnlineTaskStore>(_ => new SqliteOnlineTaskStore(paths.DatabasePath));
+            services.AddSingleton<IMediaCacheService>(sp => new MediaCacheService(
+                sp.GetRequiredService<AppPaths>(),
+                sp.GetRequiredService<IOnlineTaskStore>(),
+                sp.GetRequiredService<IQuickCutRepository>(),
+                sp.GetRequiredService<ILogger>()));
+            services.AddSingleton<IMediaDownloadService>(sp => new MediaDownloadService(
+                sp.GetRequiredService<IOnlineTaskStore>(),
+                sp.GetRequiredService<IOnlineMediaResolver>(),
+                sp.GetRequiredService<IMediaAnalyzer>(),
+                sp.GetRequiredService<IMediaCacheService>(),
+                sp.GetRequiredService<IQuickCutRepository>(),
+                sp.GetRequiredService<ISettingsService>(),
+                sp.GetRequiredService<ILogger>()));
+            services.AddSingleton<IMediaQueueService>(sp => new MediaQueueService(
+                sp.GetRequiredService<IOnlineTaskStore>(),
+                sp.GetRequiredService<IQuickCutRepository>(),
+                sp.GetRequiredService<IMediaAnalyzer>(),
+                sp.GetRequiredService<ILogger>()));
+
             services.AddSingleton<VideoScanner>();
             services.AddSingleton<ProjectSyncService>();
             services.AddSingleton<IVlcPlaybackService, VlcPlaybackService>();

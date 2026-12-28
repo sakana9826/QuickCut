@@ -22,6 +22,13 @@ public sealed class ThemeOption
     public override string ToString() => Label;
 }
 
+public sealed class CookieBrowserOption
+{
+    public string Id { get; init; } = "";
+    public string Label { get; init; } = "";
+    public override string ToString() => Label;
+}
+
 /// <summary>设置窗口（第一阶段）：默认目录、递归、默认标签预设、默认速度、自动保存、主题、FFmpeg 路径与检测。</summary>
 public sealed class SettingsViewModel : ObservableObject
 {
@@ -35,6 +42,7 @@ public sealed class SettingsViewModel : ObservableObject
     public ObservableCollection<PresetOption> PresetOptions { get; } = new();
     public ObservableCollection<SpeedOption> SpeedOptions { get; } = new();
     public ObservableCollection<ThemeOption> ThemeOptions { get; } = new();
+    public ObservableCollection<CookieBrowserOption> CookieBrowserOptions { get; } = new();
 
     public string InputDirectory { get; set; } = "";
     public string OutputDirectory { get; set; } = "";
@@ -45,6 +53,23 @@ public sealed class SettingsViewModel : ObservableObject
     public int SelectedThemeIndex { get; set; }
     public string FfmpegPath { get; set; } = "";
     public string FfprobePath { get; set; } = "";
+
+    // ---- 在线视频设置 ----
+    private string _onlineOutputDirectory = "";
+    private int _selectedCookieBrowserIndex;
+    private string _cookieFile = "";
+    private string _ytDlpPath = "";
+    private string _cacheMaxSizeText = "";
+    private string _proxyUrl = "";
+    private string _cookieHint = "";
+
+    public string OnlineOutputDirectory { get => _onlineOutputDirectory; set => SetProperty(ref _onlineOutputDirectory, value); }
+    public int SelectedCookieBrowserIndex { get => _selectedCookieBrowserIndex; set => SetProperty(ref _selectedCookieBrowserIndex, value); }
+    public string CookieFile { get => _cookieFile; set => SetProperty(ref _cookieFile, value); }
+    public string YtDlpPath { get => _ytDlpPath; set => SetProperty(ref _ytDlpPath, value); }
+    public string CacheMaxSizeText { get => _cacheMaxSizeText; set => SetProperty(ref _cacheMaxSizeText, value); }
+    public string ProxyUrl { get => _proxyUrl; set => SetProperty(ref _proxyUrl, value); }
+    public string CookieHint { get => _cookieHint; private set => SetProperty(ref _cookieHint, value); }
 
     public string DetectMessage { get; private set; } = "";
     public bool DetectOk { get; private set; }
@@ -72,6 +97,10 @@ public sealed class SettingsViewModel : ObservableObject
     public RelayCommand BrowseOutputCommand { get; }
     public RelayCommand BrowseFfmpegCommand { get; }
     public RelayCommand BrowseFfprobeCommand { get; }
+    public RelayCommand BrowseOnlineOutputCommand { get; }
+    public RelayCommand BrowseCookieFileCommand { get; }
+    public RelayCommand BrowseYtDlpCommand { get; }
+    public RelayCommand ClearCookieCommand { get; }
     public AsyncRelayCommand DetectCommand { get; }
     public RelayCommand SaveCommand { get; }
     public RelayCommand CancelCommand { get; }
@@ -91,6 +120,12 @@ public sealed class SettingsViewModel : ObservableObject
         AutoSave = current.AutoSave;
         FfmpegPath = current.FfmpegPath;
         FfprobePath = current.FfprobePath;
+        OnlineOutputDirectory = current.OnlineOutputDirectory;
+        CookieFile = current.CookieFile;
+        YtDlpPath = current.YtDlpPath;
+        CacheMaxSizeText = current.CacheMaxSizeMb.ToString();
+        ProxyUrl = current.ProxyUrl;
+        CookieHint = "Cookie 仅保存在本机并只传给本机运行的 yt-dlp 进程；不会上传，也不会写入日志。软件不会收集账号密码，不支持绕过 DRM、付费墙或访问权限。";
 
         PresetOptions.Add(new PresetOption { PresetId = null, Name = "（不设默认预设）" });
         foreach (var p in presets.OrderBy(p => p.SortOrder))
@@ -106,10 +141,18 @@ public sealed class SettingsViewModel : ObservableObject
             ThemeOptions.Add(new ThemeOption { Id = id, Label = title });
         SelectedThemeIndex = Math.Max(0, ThemeOptions.ToList().FindIndex(t => t.Id == ThemeNames.Normalize(current.Theme)));
 
+        foreach (var (id, title) in CookieBrowsers.All)
+            CookieBrowserOptions.Add(new CookieBrowserOption { Id = id, Label = title });
+        SelectedCookieBrowserIndex = Math.Max(0, CookieBrowserOptions.ToList().FindIndex(o => o.Id == CookieBrowsers.Normalize(current.CookieBrowser)));
+
         BrowseInputCommand = new RelayCommand(BrowseInput);
         BrowseOutputCommand = new RelayCommand(BrowseOutput);
         BrowseFfmpegCommand = new RelayCommand(() => BrowseExe(true));
         BrowseFfprobeCommand = new RelayCommand(() => BrowseExe(false));
+        BrowseOnlineOutputCommand = new RelayCommand(BrowseOnlineOutput);
+        BrowseCookieFileCommand = new RelayCommand(BrowseCookieFile);
+        BrowseYtDlpCommand = new RelayCommand(BrowseYtDlp);
+        ClearCookieCommand = new RelayCommand(ClearCookie);
         DetectCommand = new AsyncRelayCommand(DetectAsync);
         SaveCommand = new RelayCommand(Save);
         CancelCommand = new RelayCommand(() => CloseRequested?.Invoke(false));
@@ -143,6 +186,38 @@ public sealed class SettingsViewModel : ObservableObject
         if (picked is null) return;
         if (ffmpeg) { FfmpegPath = picked; OnPropertyChanged(nameof(FfmpegPath)); }
         else { FfprobePath = picked; OnPropertyChanged(nameof(FfprobePath)); }
+    }
+
+    private void BrowseOnlineOutput()
+    {
+        var picked = _dialogs.PickFolder("选择在线视频导出文件夹", OnlineOutputDirectory);
+        if (picked is not null) { OnlineOutputDirectory = picked; OnPropertyChanged(nameof(OnlineOutputDirectory)); }
+    }
+
+    private void BrowseCookieFile()
+    {
+        var picked = _dialogs.PickFile("选择 Netscape 格式的 Cookie 文件 (cookies.txt)", "Cookie 文件 (*.txt)|*.txt|所有文件 (*.*)|*.*", null);
+        if (picked is null) return;
+        CookieFile = picked;
+        OnPropertyChanged(nameof(CookieFile));
+    }
+
+    private void BrowseYtDlp()
+    {
+        var picked = _dialogs.PickFile("选择 yt-dlp.exe", "可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*", null);
+        if (picked is null) return;
+        YtDlpPath = picked;
+        OnPropertyChanged(nameof(YtDlpPath));
+    }
+
+    private void ClearCookie()
+    {
+        CookieFile = "";
+        SelectedCookieBrowserIndex = 0;
+        OnPropertyChanged(nameof(CookieFile));
+        OnPropertyChanged(nameof(SelectedCookieBrowserIndex));
+        StatusIsError = false;
+        StatusMessage = "已清除 Cookie 配置（点击「保存并应用」后生效；不会删除浏览器本身的 Cookie）。";
     }
 
     private async Task DetectAsync()
@@ -211,6 +286,13 @@ public sealed class SettingsViewModel : ObservableObject
         s.DefaultTagPresetId = SelectedPresetIndex > 0 && SelectedPresetIndex < PresetOptions.Count ? PresetOptions[SelectedPresetIndex].PresetId : null;
         s.DefaultPlaybackSpeed = SelectedSpeedIndex >= 0 && SelectedSpeedIndex < SpeedOptions.Count ? SpeedOptions[SelectedSpeedIndex].Value : 1.0;
         s.Theme = SelectedThemeIndex >= 0 && SelectedThemeIndex < ThemeOptions.Count ? ThemeOptions[SelectedThemeIndex].Id : ThemeNames.Dark;
+
+        s.OnlineOutputDirectory = (OnlineOutputDirectory ?? "").Trim();
+        s.CookieBrowser = SelectedCookieBrowserIndex >= 0 && SelectedCookieBrowserIndex < CookieBrowserOptions.Count ? CookieBrowserOptions[SelectedCookieBrowserIndex].Id : "";
+        s.CookieFile = (CookieFile ?? "").Trim().Trim('"');
+        s.YtDlpPath = (YtDlpPath ?? "").Trim().Trim('"');
+        s.ProxyUrl = (ProxyUrl ?? "").Trim();
+        s.CacheMaxSizeMb = int.TryParse((CacheMaxSizeText ?? "").Trim(), out var mb) && mb >= 0 ? mb : 2048;
         return s;
     }
 }

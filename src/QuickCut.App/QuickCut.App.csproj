@@ -9,7 +9,7 @@
     <AssemblyName>QuickCut</AssemblyName>
     <RootNamespace>QuickCut.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Product>QuickCut</Product>
     <Description>QuickCut · 视频粗剪工具</Description>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>

@@ -66,20 +66,28 @@ ffmpeg -hide_banner -loglevel error -nostats -progress pipe:1 -y
    artifacts\publish\win-x64\tools\ffmpeg\bin\
    ```
 
-2. 复制说明文档（`README.md`、`docs\使用说明.md`、`docs\FFmpeg依赖说明.md`）到发布目录。
-3. 校验 `QuickCut.exe` 与 `libvlc\win-x64\libvlc.dll` 存在。
+2. 把 `-YtDlpExe`（或自动探测到的本机 / GitHub 官方最新版 `yt-dlp.exe`）复制到：
+
+   ```
+   artifacts\publish\win-x64\tools\yt-dlp\yt-dlp.exe
+   ```
+
+   yt-dlp 是在线视频模块的解析/下载引擎（独立子进程，可单独更新，见 [在线视频说明.md](在线视频说明.md)）。在线下载遇到 DASH 等音视频分离格式时，yt-dlp 会调用随包 FFmpeg（通过 `--ffmpeg-location` 指向 `ffmpeg.exe` 所在目录）做无损合并；合并失败或 FFmpeg 缺失时会给出中文提示。
+3. 复制说明文档（`README.md`、`docs\使用说明.md`、`docs\在线视频说明.md`、`docs\FFmpeg依赖说明.md`）到发布目录。
+4. 校验 `QuickCut.exe` 与 `libvlc\win-x64\libvlc.dll` 存在。
 
 替换随包 FFmpeg 的方式：重新运行脚本并传入自定义目录，或直接替换发布目录下 `tools\ffmpeg\bin\` 里的文件，或在软件设置里指定外部路径。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -FfmpegDir "D:\tools\ffmpeg\bin"
+powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -FfmpegDir "D:\tools\ffmpeg\bin" -YtDlpExe "D:\tools\yt-dlp.exe"
 ```
 
-GitHub Actions（`.github/workflows/build.yml`）自动打包时会先下载 BtbN `FFmpeg-Builds` 的 `ffmpeg-master-latest-win64-gpl.zip`，把其中的 `ffmpeg.exe` / `ffprobe.exe` 通过 `-FfmpegDir` 交给 `publish.ps1` 随包携带，再打成 `QuickCut-win-x64.zip` 上传到 Release。因此从 GitHub 下载的安装包里的 FFmpeg 是 GPL 构建。
+GitHub Actions（`.github/workflows/build.yml`）自动打包时会先下载 BtbN `FFmpeg-Builds` 的 `ffmpeg-master-latest-win64-gpl.zip` 与 `yt-dlp.exe` 最新版，分别通过 `-FfmpegDir` / `-YtDlpExe` 交给 `publish.ps1` 随包携带，再打成 `QuickCut-win-x64.zip` 上传到 Release。因此从 GitHub 下载的安装包里的 FFmpeg 是 GPL 构建。
 
 ## 5. 许可说明
 
 - **FFmpeg / FFprobe**：由 FFmpeg 项目提供，遵循 LGPL/GPL（取决于具体构建启用的组件）。本机验证使用 `C:\githubapp\ffmpeg\bin` 的构建，GitHub 自动打包使用 BtbN `FFmpeg-Builds` 的 win64-gpl 构建（GPL）；其 `ffmpeg.exe -version` 输出中包含配置项与许可信息；如需再分发，请遵守对应构建的许可条款（LGPL 需保留版权声明、提供可替换的库/说明；GPL 构建则分发物整体受 GPL 约束）。QuickCut 仅以独立进程方式调用 `ffmpeg.exe` / `ffprobe.exe`，未修改 FFmpeg。
+- **yt-dlp**（在线视频模块）：由 yt-dlp 项目提供（Unlicense），以独立 `yt-dlp.exe` 子进程方式调用，随包携带并可在软件内单独更新；仅用于解析/下载用户有权访问的公开内容，不绕过 DRM 或访问权限。
 - **LibVLC / LibVLCSharp**：LibVLC 由 VideoLAN 提供，遵循 LGPL-2.1+；LibVLCSharp 为 MIT/LGPL 双许可（详见其 NuGet 包内 LICENSE）。QuickCut 通过 NuGet 包引用，未修改其二进制。
 - **QuickCut 自身**：仅调用上述外部工具与库，不包含其源代码。
 

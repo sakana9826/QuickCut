@@ -37,6 +37,8 @@ public sealed class HomeViewModel : ObservableObject
         BrowseOutputCommand = new RelayCommand(BrowseOutput);
         StartCommand = new AsyncRelayCommand(() => _owner.StartCutAsync(), () => !IsBusy, ex => SetError("无法开始：" + ex.Message));
         OpenSettingsCommand = new AsyncRelayCommand(() => _owner.ShowSettingsAsync(), onError: ex => SetError("打开设置失败：" + ex.Message));
+        OnlineEntryCommand = new AsyncRelayCommand(() => _owner.NavigateOnlineAsync(), () => !IsBusy, ex => SetError("无法打开在线视频：" + ex.Message));
+        LocalEntryCommand = new RelayCommand(EnterLocalCut, () => !IsBusy);
         OpenTagManagerCommand = new AsyncRelayCommand(() => _owner.ShowTagManagerAsync(), onError: ex => SetError("打开标签管理失败：" + ex.Message));
         RefreshFfmpegCommand = new AsyncRelayCommand(() => _owner.RedetectFfmpegAsync(), onError: ex => _owner.Home.SetFfmpegStatus("检测失败：" + ex.Message, false));
     }
@@ -118,6 +120,8 @@ public sealed class HomeViewModel : ObservableObject
     public RelayCommand BrowseOutputCommand { get; }
     public AsyncRelayCommand StartCommand { get; }
     public AsyncRelayCommand OpenSettingsCommand { get; }
+    public AsyncRelayCommand OnlineEntryCommand { get; }
+    public RelayCommand LocalEntryCommand { get; }
     public AsyncRelayCommand OpenTagManagerCommand { get; }
     public AsyncRelayCommand RefreshFfmpegCommand { get; }
 
@@ -129,6 +133,15 @@ public sealed class HomeViewModel : ObservableObject
 
     public void SetError(string message) => ErrorMessage = message;
     public void ClearError() => ErrorMessage = "";
+
+    /// <summary>首页「本地视频粗剪」入口：未选输入/输出文件夹时依次引导选择，否则直接开始本地粗剪。</summary>
+    private void EnterLocalCut()
+    {
+        if (string.IsNullOrWhiteSpace(InputDirectory)) { BrowseInput(); return; }
+        if (string.IsNullOrWhiteSpace(OutputDirectory)) { BrowseOutput(); return; }
+        if (IsBusy) return;
+        if (StartCommand.CanExecute(null)) StartCommand.Execute(null);
+    }
 
     private void BrowseInput()
     {

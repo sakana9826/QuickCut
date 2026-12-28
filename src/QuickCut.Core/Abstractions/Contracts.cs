@@ -11,8 +11,11 @@ public interface IQuickCutRepository
     Task UpdateProjectFoldersAsync(string inputDirectory, string outputDirectory, CancellationToken ct = default);
     Task SetCurrentVideoAsync(string? videoId, CancellationToken ct = default);
 
-    Task<IReadOnlyList<VideoItem>> GetVideosAsync(CancellationToken ct = default);
+    /// <summary>按来源获取视频列表（默认只返回本地文件夹来源；在线视频不会被本地项目同步影响）。</summary>
+    Task<IReadOnlyList<VideoItem>> GetVideosAsync(VideoSource source = VideoSource.Local, CancellationToken ct = default);
     Task<VideoItem?> GetVideoAsync(string id, CancellationToken ct = default);
+    /// <summary>按文件路径查找视频记录（在线缓存命中时复用已有任务与片段）。</summary>
+    Task<VideoItem?> GetVideoByPathAsync(string filePath, CancellationToken ct = default);
     Task AddVideoAsync(VideoItem video, CancellationToken ct = default);
     Task UpdateVideoAsync(VideoItem video, CancellationToken ct = default);
     Task DeleteVideosAsync(IEnumerable<string> ids, CancellationToken ct = default);

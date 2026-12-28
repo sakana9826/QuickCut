@@ -25,6 +25,14 @@ public sealed class VideoItem
     public string? ErrorMessage { get; set; }
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
 
+    /// <summary>来源：本地文件夹（默认）或在线下载（缓存文件）。</summary>
+    public VideoSource Source { get; set; } = VideoSource.Local;
+    /// <summary>在线视频对应的下载任务 ID（source = Online 时有值）。</summary>
+    public string? OnlineTaskId { get; set; }
+    /// <summary>在线视频平台键（youtube / bilibili / xiaohongshu / douyin / tiktok）。</summary>
+    public string? Platform { get; set; }
+
+    public bool IsOnline => Source == VideoSource.Online;
     public bool IsAnalyzed => DurationMs > 0 && !string.IsNullOrWhiteSpace(VideoCodec);
 }
 

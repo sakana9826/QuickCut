@@ -3,13 +3,16 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\publish.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -SkipTests
 #   powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -FfmpegDir "D:\tools\ffmpeg\bin"
+#   powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -YtDlpExe "D:\tools\yt-dlp.exe"
 #
+# 说明：未指定 -YtDlpExe 时依次尝试本机 PATH / 常见位置 / GitHub 官方最新版；
 # 产物：artifacts\publish\win-x64\  （双击其中的 QuickCut.exe 即可运行，无需安装 .NET）
 param(
     [string]$Configuration = "Release",
     [string]$Runtime = "win-x64",
     [string]$OutputDir = "",
     [string]$FfmpegDir = "C:\githubapp\ffmpeg\bin",
+    [string]$YtDlpExe = "",
     [switch]$SkipTests
 )
 
@@ -64,8 +67,35 @@ if (-not (Test-Path (Join-Path $FfmpegDir "ffmpeg.exe")) -or -not (Test-Path (Jo
     Write-Host "    已随包携带：$( $ffVer )"
 }
 
+# 随包携带 yt-dlp（在线视频解析/下载引擎，独立于主程序，可单独升级）
+$ytTargetDir = Join-Path $OutputDir "tools\yt-dlp"
+$ytSource = $YtDlpExe
+if ([string]::IsNullOrWhiteSpace($ytSource)) {
+    $candidates = @((Join-Path $env:USERPROFILE ".workbuddy\binaries\python\envs\default\Scripts\yt-dlp.exe"))
+    $cmd = Get-Command yt-dlp.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $candidates += $cmd.Source }
+    $ytSource = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+}
+if (-not $ytSource -or -not (Test-Path $ytSource)) {
+    # 本机没有时尝试从 GitHub 下载官方最新版
+    $tmpYt = Join-Path $env:TEMP "yt-dlp-$(Get-Random).exe"
+    try {
+        Write-Host "==> 下载 yt-dlp：https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+        Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile $tmpYt -UseBasicParsing
+        $ytSource = $tmpYt
+    } catch {
+        Write-Warning "未能获取 yt-dlp.exe，发布包将不包含在线视频解析引擎（本地粗剪不受影响；可在软件「设置」中指定 yt-dlp 路径）。"
+    }
+}
+if ($ytSource -and (Test-Path $ytSource)) {
+    New-Item -ItemType Directory -Path $ytTargetDir -Force | Out-Null
+    Copy-Item $ytSource -Destination (Join-Path $ytTargetDir "yt-dlp.exe") -Force
+    $ytVer = & (Join-Path $ytTargetDir "yt-dlp.exe") --version 2>$null | Select-Object -First 1
+    Write-Host "    已随包携带：yt-dlp $ytVer"
+}
+
 # 附带说明文档
-$docs = @("README.md", "docs\使用说明.md", "docs\FFmpeg依赖说明.md")
+$docs = @("README.md", "docs\使用说明.md", "docs\在线视频说明.md", "docs\FFmpeg依赖说明.md")
 foreach ($d in $docs) {
     $src = Join-Path $root $d
     if (Test-Path $src) {

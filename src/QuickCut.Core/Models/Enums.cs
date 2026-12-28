@@ -1,5 +1,12 @@
 namespace QuickCut.Core.Models;
 
+/// <summary>视频来源：本地文件夹扫描（离线可用）或在线解析下载。两者共用同一套粗剪 / 导出引擎。</summary>
+public enum VideoSource
+{
+    Local = 0,
+    Online = 1
+}
+
 public enum VideoStatus
 {
     Pending = 0,

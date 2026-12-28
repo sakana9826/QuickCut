@@ -1381,7 +1381,7 @@ public sealed class CutViewModel : ObservableObject
         _currentRow?.Refresh();
         RaiseCurrentVideoProps();
         _autoAdvanceTimer.Stop();
-        bool hasNext = GetNextRow() is not null;
+        bool hasNext = GetNextRow() is not null || NextVideoProvider is not null;
         if (hasNext)
         {
             ShowToastNow($"已跳过「{_current.FileName}」（无片段）· 即将进入下一个视频…", false);
@@ -1492,7 +1492,7 @@ public sealed class CutViewModel : ObservableObject
 
         if (allExported)
         {
-            bool hasNext = GetNextRow() is not null;
+            bool hasNext = GetNextRow() is not null || NextVideoProvider is not null;
             string summary = $"已导出 {exportedTotal} 个片段全部成功";
             if (already > 0) summary += $"（本次新导出 {success} 个，{already} 个此前已导出）";
             if (adjusted.Count > 0) summary += $" · {adjusted.Count} 个因重名自动改名";
@@ -1524,7 +1524,7 @@ public sealed class CutViewModel : ObservableObject
         ExportResultAdjustedText = adjusted.Count > 0
             ? "文件名冲突，以下片段已自动追加后缀（未覆盖已有文件）：" + string.Join("；", adjusted.Select(a => $"{a.RequestedFileName} → {a.FinalFileName}"))
             : "";
-        ExportResultNextText = GetNextRow() is not null ? "进入下一个视频" : "返回首页";
+        ExportResultNextText = GetNextRow() is not null || NextVideoProvider is not null ? "进入下一个视频" : "返回首页";
         ShowExportResult = true;
         SetStatus(wasCancelled
             ? "导出已取消：已完成的片段完整保留，未开始的片段标记为已取消，可稍后重新导出。"
@@ -1563,7 +1563,7 @@ public sealed class CutViewModel : ObservableObject
     private async Task GoNextFromResultAsync()
     {
         ShowExportResult = false;
-        if (GetNextRow() is null)
+        if (GetNextRow() is null && NextVideoProvider is null)
         {
             _owner.NavigateHome();
             return;
@@ -1571,12 +1571,50 @@ public sealed class CutViewModel : ObservableObject
         await AdvanceToNextAsync();
     }
 
+    /// <summary>
+    /// 在线粗剪会话的「下一个视频」提供者：当前列表播完时由主窗口调用。
+    /// 优先返回队列中下一个已下载视频；未下载则先下载；全部处理完返回 null。
+    /// 本地粗剪时始终为 null，行为与原版本完全一致。
+    /// </summary>
+    public Func<Action<string>, Task<VideoItem?>>? NextVideoProvider { get; set; }
+
+    /// <summary>当前粗剪会话中所有在线视频对应的下载任务 ID。</summary>
+    public IReadOnlyList<string> OnlineTaskIds => _videos
+        .Where(v => !string.IsNullOrWhiteSpace(v.OnlineTaskId))
+        .Select(v => v.OnlineTaskId!)
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
     private async Task AdvanceToNextAsync()
     {
         var next = GetNextRow();
+        bool onlineSession = NextVideoProvider is not null;
+        if (next is null && NextVideoProvider is not null)
+        {
+            SetStatus("正在准备下一个在线视频…", StatusTone.Info);
+            VideoItem? extra = null;
+            try { extra = await NextVideoProvider(msg => SetStatus(msg, StatusTone.Info)); }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "获取下一个在线视频失败");
+                SetStatus("获取下一个在线视频失败：" + ex.Message, StatusTone.Error);
+                return;
+            }
+            if (extra is not null)
+            {
+                if (_videos.All(v => v.Id != extra.Id))
+                {
+                    _videos.Add(extra);
+                    RebuildVideoRows();
+                }
+                next = Videos.FirstOrDefault(r => r.Video.Id == extra.Id);
+            }
+        }
         if (next is null)
         {
-            SetStatus("已经是最后一个视频了。", StatusTone.Info);
+            SetStatus(onlineSession
+                ? "在线队列中已没有更多可粗剪的视频（失败的下载可在「在线视频」页重试）。"
+                : "已经是最后一个视频了。", StatusTone.Info);
             return;
         }
         await OpenVideoAsync(next, resumePosition: true);

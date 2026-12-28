@@ -30,7 +30,8 @@ public sealed class ProjectSyncService
 
         var scanned = _scanner.Scan(input, recursive);
         var project = await _repo.GetProjectAsync(ct);
-        var existing = (await _repo.GetVideosAsync(ct)).ToList();
+        // 本地项目只管理本地文件夹来源的视频；在线下载的视频记录不受同步 / 清理影响
+        var existing = (await _repo.GetVideosAsync(VideoSource.Local, ct)).ToList();
 
         bool inputChanged = existing.Count > 0 && !PathSafety.AreSameDirectory(project.InputDirectory, input);
         if (inputChanged)
