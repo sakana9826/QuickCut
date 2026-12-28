@@ -190,7 +190,8 @@ jobs:
             - 使用说明：解压目录内的 `使用说明.md`
           files: artifacts/release/QuickCut-${{ github.ref_name }}-win-x64.zip
           fail_on_unmatched_files: true
-          make_latest: "true"
+          # 版本标签发布作为归档版本，不再抢占「Latest」标记——Releases 页的 Latest 始终是滚动最新构建
+          make_latest: "false"
           prerelease: false
           draft: false
 
