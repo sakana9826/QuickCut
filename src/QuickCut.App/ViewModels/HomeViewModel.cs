@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+using System.Windows.Input;
 using QuickCut.App.Infrastructure;
 using QuickCut.App.Services;
 using QuickCut.Core.Abstractions;
@@ -6,60 +8,139 @@ using QuickCut.Core.Services;
 
 namespace QuickCut.App.ViewModels;
 
+public enum HomeScope { All, Local }
+
+/// <summary>
+/// 首页：统一纵向任务列表（「我的处理任务」）。把本地文件夹任务、旧版本地项目与在线任务统一展示为任务卡片，
+/// 支持统计筛选（全部 / 处理中 / 待继续 / 已完成）与排序（最近使用 / 创建时间 / 处理中优先 / 已完成优先）。
+/// </summary>
 public sealed class HomeViewModel : ObservableObject
 {
     private readonly MainViewModel _owner;
     private readonly IDialogService _dialogs;
     private readonly IQuickCutRepository _repo;
+    private readonly TaskBoardService _board;
 
+    private HomeScope _scope = HomeScope.All;
+    private string _filter = "all";
+    private int _selectedSortIndex;
+    private bool _isBusy;
+    private string _errorMessage = "";
+    private string _recoveryNotice = "";
+    private List<TaskBoardItem> _items = new();
+
+    // 旧版本地项目字段（保留给旧流程与自动化测试使用；新首页不直接展示这些输入框）
     private string _inputDirectory = "";
     private string _outputDirectory = "";
     private bool _recursive;
-    private bool _isBusy;
-    private string _errorMessage = "";
-    private int _totalCount;
-    private int _pendingCount;
-    private int _processedCount;
-    private int _inProgressCount;
-    private int _clipCount;
-    private int _exportedClipCount;
-    private string _lastProgressText = "";
-    private double _progressPercent;
-    private string _recoveryNotice = "";
 
-    public HomeViewModel(MainViewModel owner, IDialogService dialogs, IQuickCutRepository repo)
+    private string _ffmpegText = "正在检测 FFmpeg…";
+    private bool _ffmpegOk;
+
+    public HomeViewModel(MainViewModel owner, IDialogService dialogs, IQuickCutRepository repo, TaskBoardService board)
     {
         _owner = owner;
         _dialogs = dialogs;
         _repo = repo;
+        _board = board;
 
         BrowseInputCommand = new RelayCommand(BrowseInput);
         BrowseOutputCommand = new RelayCommand(BrowseOutput);
         StartCommand = new AsyncRelayCommand(() => _owner.StartCutAsync(), () => !IsBusy, ex => SetError("无法开始：" + ex.Message));
         OpenSettingsCommand = new AsyncRelayCommand(() => _owner.ShowSettingsAsync(), onError: ex => SetError("打开设置失败：" + ex.Message));
         OnlineEntryCommand = new AsyncRelayCommand(() => _owner.NavigateOnlineAsync(), () => !IsBusy, ex => SetError("无法打开在线视频：" + ex.Message));
-        LocalEntryCommand = new RelayCommand(EnterLocalCut, () => !IsBusy);
+        LocalEntryCommand = new AsyncRelayCommand(() => _owner.NewLocalTaskAsync(), () => !IsBusy, ex => SetError("无法新建本地任务：" + ex.Message));
+        NewLocalTaskCommand = new AsyncRelayCommand(() => _owner.NewLocalTaskAsync(), () => !IsBusy, ex => SetError("无法新建本地任务：" + ex.Message));
         OpenTagManagerCommand = new AsyncRelayCommand(() => _owner.ShowTagManagerAsync(), onError: ex => SetError("打开标签管理失败：" + ex.Message));
         RefreshFfmpegCommand = new AsyncRelayCommand(() => _owner.RedetectFfmpegAsync(), onError: ex => _owner.Home.SetFfmpegStatus("检测失败：" + ex.Message, false));
+        RefreshCommand = new AsyncRelayCommand(() => _owner.RefreshHomeAsync(), onError: ex => SetError("刷新任务列表失败：" + ex.Message));
+        ContinueTaskCommand = new AsyncRelayCommand<TaskCardViewModel>(c => c is null ? Task.CompletedTask : _owner.ContinueTaskAsync(c), c => c is not null && !IsBusy, ex => SetError("无法继续任务：" + ex.Message));
+        AbandonTaskCommand = new AsyncRelayCommand<TaskCardViewModel>(c => c is null ? Task.CompletedTask : _owner.AbandonTaskAsync(c), c => c is not null && !IsBusy, ex => SetError("放弃任务失败：" + ex.Message));
+        DeleteTaskCommand = new AsyncRelayCommand<TaskCardViewModel>(c => c is null ? Task.CompletedTask : _owner.DeleteTaskAsync(c), c => c is not null && !IsBusy, ex => SetError("删除任务失败：" + ex.Message));
+        SetFilterCommand = new RelayCommand<string>(SetFilter);
     }
 
-    public string InputDirectory
+    // ===== 视图状态 =====
+
+    public ObservableCollection<TaskCardViewModel> Tasks { get; } = new();
+
+    public HomeScope Scope
     {
-        get => _inputDirectory;
-        set { if (SetProperty(ref _inputDirectory, value ?? "")) { ClearError(); OnPropertyChanged(nameof(StartHint)); } }
+        get => _scope;
+        private set
+        {
+            if (!SetProperty(ref _scope, value)) return;
+            OnPropertyChanged(nameof(IsAllScope));
+            OnPropertyChanged(nameof(IsLocalScope));
+            OnPropertyChanged(nameof(ScopeTitle));
+            OnPropertyChanged(nameof(ScopeSubtitle));
+        }
+    }
+    public bool IsAllScope => _scope == HomeScope.All;
+    public bool IsLocalScope => _scope == HomeScope.Local;
+    public string ScopeTitle => IsLocalScope ? "本地视频任务" : "我的处理任务";
+    public string ScopeSubtitle => IsLocalScope
+        ? "只显示本地文件夹任务；点「新建本地任务」选择文件夹后开始粗剪"
+        : "本地文件夹任务与在线视频任务统一在这里排队，随时继续处理";
+
+    public string ActiveFilter => _filter;
+    public bool IsFilterAll => _filter == "all";
+    public bool IsFilterActive => _filter == "active";
+    public bool IsFilterContinue => _filter == "continue";
+    public bool IsFilterCompleted => _filter == "completed";
+
+    public IReadOnlyList<string> SortOptions { get; } = new[] { "最近使用", "创建时间", "处理中优先", "已完成优先" };
+    public int SelectedSortIndex
+    {
+        get => _selectedSortIndex;
+        set
+        {
+            int clamped = Math.Clamp(value, 0, SortOptions.Count - 1);
+            if (!SetProperty(ref _selectedSortIndex, clamped)) return;
+            ApplyView();
+        }
     }
 
-    public string OutputDirectory
-    {
-        get => _outputDirectory;
-        set { if (SetProperty(ref _outputDirectory, value ?? "")) { ClearError(); OnPropertyChanged(nameof(StartHint)); } }
-    }
+    // ===== 统计 =====
 
-    public bool Recursive
+    public int TotalCount { get; private set; }
+    public int InProgressCount { get; private set; }
+    public int ContinueCount { get; private set; }
+    public int CompletedCount { get; private set; }
+    public int ShownCount { get; private set; }
+
+    // ===== 旧版单一本地项目统计（保留给旧流程与自动化测试；新首页卡片使用上面的任务统计）=====
+    private int _pendingCount;
+    private int _processedCount;
+    private int _legacyClipCount;
+    private int _legacyExportedCount;
+    private int _legacyTotal;
+    private string _lastProgressText = "";
+    private double _legacyProgressPercent;
+    public int PendingCount { get => _pendingCount; private set => SetProperty(ref _pendingCount, value); }
+    public int ProcessedCount { get => _processedCount; private set => SetProperty(ref _processedCount, value); }
+    public int ClipCount { get => _legacyClipCount; private set => SetProperty(ref _legacyClipCount, value); }
+    public int ExportedClipCount { get => _legacyExportedCount; private set => SetProperty(ref _legacyExportedCount, value); }
+    public bool HasProject => _legacyTotal > 0;
+    public string InProgressText => InProgressCount > 0 ? $"其中 {InProgressCount} 个任务进行中" : "没有进行中的任务";
+    public string ClipSummaryText => _legacyClipCount == 0 ? "还没有确认任何片段" : $"共 {_legacyClipCount} 个片段 · 已导出 {_legacyExportedCount} 个";
+    public string LastProgressText { get => _lastProgressText; private set => SetProperty(ref _lastProgressText, value); }
+    public double ProgressPercent { get => _legacyProgressPercent; private set => SetProperty(ref _legacyProgressPercent, value); }
+    public string StartButtonText => IsBusy ? "正在准备…" : (ProcessedCount > 0 && ProcessedCount < _legacyTotal ? "继续粗剪" : "开始粗剪");
+    public string StartHint
     {
-        get => _recursive;
-        set { if (SetProperty(ref _recursive, value)) { ClearError(); OnPropertyChanged(nameof(StartHint)); } }
+        get
+        {
+            if (string.IsNullOrWhiteSpace(InputDirectory)) return "先选择放原视频的输入文件夹";
+            if (string.IsNullOrWhiteSpace(OutputDirectory)) return "再选择统一存放导出片段的输出文件夹";
+            return Recursive ? "将扫描输入文件夹及其所有子文件夹" : "只扫描输入文件夹第一层（不递归）";
+        }
     }
+    public bool IsEmpty => Tasks.Count == 0;
+    public bool HasTasks => Tasks.Count > 0;
+    public string EmptyText => IsLocalScope
+        ? "还没有本地任务：点击右上角「新建本地任务」，选择一个放原视频的文件夹即可开始。"
+        : "还没有处理任务：点「新建本地任务」选择本地文件夹，或点「添加在线视频」粘贴链接解析下载。";
 
     public bool IsBusy
     {
@@ -67,8 +148,7 @@ public sealed class HomeViewModel : ObservableObject
         set
         {
             if (!SetProperty(ref _isBusy, value)) return;
-            OnPropertyChanged(nameof(StartButtonText));
-            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+            CommandManager.InvalidateRequerySuggested();
         }
     }
 
@@ -86,44 +166,40 @@ public sealed class HomeViewModel : ObservableObject
     }
     public bool HasRecoveryNotice => !string.IsNullOrEmpty(_recoveryNotice);
 
-    public int TotalCount { get => _totalCount; private set { if (SetProperty(ref _totalCount, value)) OnPropertyChanged(nameof(HasProject)); } }
-    public bool HasProject => _totalCount > 0;
-    public int PendingCount { get => _pendingCount; private set => SetProperty(ref _pendingCount, value); }
-    public int ProcessedCount { get => _processedCount; private set => SetProperty(ref _processedCount, value); }
-    public int InProgressCount { get => _inProgressCount; private set { if (SetProperty(ref _inProgressCount, value)) OnPropertyChanged(nameof(InProgressText)); } }
-    public string InProgressText => _inProgressCount > 0 ? $"其中 {_inProgressCount} 个粗剪中" : "没有进行中的视频";
-    public int ClipCount { get => _clipCount; private set => SetProperty(ref _clipCount, value); }
-    public int ExportedClipCount { get => _exportedClipCount; private set { if (SetProperty(ref _exportedClipCount, value)) OnPropertyChanged(nameof(ClipSummaryText)); } }
-    public string ClipSummaryText => _clipCount == 0 ? "还没有确认任何片段" : $"共 {_clipCount} 个片段 · 已导出 {_exportedClipCount} 个";
-    public string LastProgressText { get => _lastProgressText; private set => SetProperty(ref _lastProgressText, value); }
-    public double ProgressPercent { get => _progressPercent; private set => SetProperty(ref _progressPercent, value); }
-
-    public string StartButtonText => IsBusy ? "正在准备…" : (ProcessedCount > 0 && ProcessedCount < TotalCount ? "继续粗剪" : "开始粗剪");
-
-    public string StartHint
-    {
-        get
-        {
-            if (string.IsNullOrWhiteSpace(InputDirectory)) return "先选择放原视频的输入文件夹";
-            if (string.IsNullOrWhiteSpace(OutputDirectory)) return "再选择统一存放导出片段的输出文件夹";
-            return Recursive ? "将扫描输入文件夹及其所有子文件夹" : "只扫描输入文件夹第一层（不递归）";
-        }
-    }
-
-    // FFmpeg 状态（由 MainViewModel 推送）
-    private string _ffmpegText = "正在检测 FFmpeg…";
-    private bool _ffmpegOk;
     public string FfmpegText { get => _ffmpegText; private set => SetProperty(ref _ffmpegText, value); }
     public bool FfmpegOk { get => _ffmpegOk; private set => SetProperty(ref _ffmpegOk, value); }
+
+    // ===== 旧版字段（保留给 StartCutAsync 与自动化测试）=====
+    public string InputDirectory
+    {
+        get => _inputDirectory;
+        set { if (SetProperty(ref _inputDirectory, value ?? "")) ClearError(); }
+    }
+    public string OutputDirectory
+    {
+        get => _outputDirectory;
+        set { if (SetProperty(ref _outputDirectory, value ?? "")) ClearError(); }
+    }
+    public bool Recursive
+    {
+        get => _recursive;
+        set { if (SetProperty(ref _recursive, value)) ClearError(); }
+    }
 
     public RelayCommand BrowseInputCommand { get; }
     public RelayCommand BrowseOutputCommand { get; }
     public AsyncRelayCommand StartCommand { get; }
     public AsyncRelayCommand OpenSettingsCommand { get; }
     public AsyncRelayCommand OnlineEntryCommand { get; }
-    public RelayCommand LocalEntryCommand { get; }
+    public AsyncRelayCommand LocalEntryCommand { get; }
+    public AsyncRelayCommand NewLocalTaskCommand { get; }
     public AsyncRelayCommand OpenTagManagerCommand { get; }
     public AsyncRelayCommand RefreshFfmpegCommand { get; }
+    public AsyncRelayCommand RefreshCommand { get; }
+    public AsyncRelayCommand<TaskCardViewModel> ContinueTaskCommand { get; }
+    public AsyncRelayCommand<TaskCardViewModel> AbandonTaskCommand { get; }
+    public AsyncRelayCommand<TaskCardViewModel> DeleteTaskCommand { get; }
+    public RelayCommand<string> SetFilterCommand { get; }
 
     public void SetFfmpegStatus(string text, bool ok)
     {
@@ -134,13 +210,24 @@ public sealed class HomeViewModel : ObservableObject
     public void SetError(string message) => ErrorMessage = message;
     public void ClearError() => ErrorMessage = "";
 
-    /// <summary>首页「本地视频粗剪」入口：未选输入/输出文件夹时依次引导选择，否则直接开始本地粗剪。</summary>
-    private void EnterLocalCut()
+    public void SetScope(HomeScope scope)
     {
-        if (string.IsNullOrWhiteSpace(InputDirectory)) { BrowseInput(); return; }
-        if (string.IsNullOrWhiteSpace(OutputDirectory)) { BrowseOutput(); return; }
-        if (IsBusy) return;
-        if (StartCommand.CanExecute(null)) StartCommand.Execute(null);
+        Scope = scope;
+        ApplyView();
+    }
+
+    private void SetFilter(string? filter)
+    {
+        var f = (filter ?? "all").Trim().ToLowerInvariant();
+        if (f is not ("all" or "active" or "continue" or "completed")) f = "all";
+        if (_filter == f) return;
+        _filter = f;
+        OnPropertyChanged(nameof(ActiveFilter));
+        OnPropertyChanged(nameof(IsFilterAll));
+        OnPropertyChanged(nameof(IsFilterActive));
+        OnPropertyChanged(nameof(IsFilterContinue));
+        OnPropertyChanged(nameof(IsFilterCompleted));
+        ApplyView();
     }
 
     private void BrowseInput()
@@ -150,7 +237,6 @@ public sealed class HomeViewModel : ObservableObject
         InputDirectory = picked;
         if (string.IsNullOrWhiteSpace(OutputDirectory))
         {
-            // 默认建议：输入目录旁边的“QuickCut导出”
             try
             {
                 var parent = System.IO.Path.GetDirectoryName(picked.TrimEnd('\\', '/'));
@@ -167,40 +253,89 @@ public sealed class HomeViewModel : ObservableObject
         OutputDirectory = picked;
     }
 
+    /// <summary>刷新任务列表：从数据库重新投影，保留当前筛选与排序。</summary>
     public async Task RefreshAsync()
     {
         var project = await _repo.GetProjectAsync();
-        var videos = await _repo.GetVideosAsync();
-        var clips = await _repo.GetAllClipsAsync();
         var settings = _owner.Settings;
-
         InputDirectory = !string.IsNullOrWhiteSpace(project.InputDirectory) ? project.InputDirectory : settings.DefaultInputDirectory;
         OutputDirectory = !string.IsNullOrWhiteSpace(project.OutputDirectory) ? project.OutputDirectory : settings.DefaultOutputDirectory;
         _recursive = settings.RecursiveScan;
         OnPropertyChanged(nameof(Recursive));
 
-        TotalCount = videos.Count;
-        InProgressCount = videos.Count(v => v.Status == VideoStatus.InProgress);
-        ProcessedCount = videos.Count(v => v.Status is VideoStatus.Completed or VideoStatus.CompletedWithErrors);
-        PendingCount = TotalCount - ProcessedCount;
-        ClipCount = clips.Count;
-        ExportedClipCount = clips.Count(c => c.ExportStatus == ClipExportStatus.Exported);
-        ProgressPercent = TotalCount > 0 ? Math.Round(ProcessedCount * 100.0 / TotalCount) : 0;
-
-        var current = videos.FirstOrDefault(v => v.Id == project.CurrentVideoId);
-        if (TotalCount == 0)
-        {
-            LastProgressText = "还没有项目：选好输入/输出文件夹后点击「开始粗剪」";
-        }
-        else if (current is not null)
-        {
-            LastProgressText = $"上次停在 第 {current.SortIndex + 1} 个 · {current.FileName}（已处理 {ProcessedCount} / {TotalCount}）";
-        }
-        else
-        {
-            LastProgressText = $"已处理 {ProcessedCount} / {TotalCount} · {ClipSummaryText}";
-        }
+        // 旧版单一本地项目统计（task_id 为空的本地视频）
+        var legacyVideos = await _repo.GetVideosAsync();
+        var legacyIds = legacyVideos.Select(v => v.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var legacyClips = (await _repo.GetAllClipsAsync()).Where(c => legacyIds.Contains(c.VideoId)).ToList();
+        _legacyTotal = legacyVideos.Count;
+        PendingCount = legacyVideos.Count(v => v.Status is VideoStatus.Pending or VideoStatus.InProgress);
+        ProcessedCount = legacyVideos.Count(v => v.Status is VideoStatus.Completed or VideoStatus.CompletedWithErrors);
+        ClipCount = legacyClips.Count;
+        ExportedClipCount = legacyClips.Count(c => c.ExportStatus == ClipExportStatus.Exported);
+        ProgressPercent = _legacyTotal > 0 ? Math.Round(ProcessedCount * 100.0 / _legacyTotal) : 0;
+        var current = legacyVideos.FirstOrDefault(v => v.Id == project.CurrentVideoId);
+        LastProgressText = _legacyTotal == 0
+            ? "还没有旧版本地项目"
+            : (current is not null
+                ? $"上次停在 第 {current.SortIndex + 1} 个 · {current.FileName}（已处理 {ProcessedCount} / {_legacyTotal}）"
+                : $"已处理 {ProcessedCount} / {_legacyTotal} · {ClipSummaryText}");
+        OnPropertyChanged(nameof(HasProject));
         OnPropertyChanged(nameof(StartButtonText));
-        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        OnPropertyChanged(nameof(StartHint));
+        OnPropertyChanged(nameof(InProgressText));
+
+        _items = (await _board.GetBoardAsync()).ToList();
+        RecomputeStats();
+        ApplyView();
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private void RecomputeStats()
+    {
+        var scoped = Scoped();
+        TotalCount = scoped.Count;
+        InProgressCount = scoped.Count(i => i.Status.IsActive());
+        CompletedCount = scoped.Count(i => i.Status == ProjectTaskStatus.Completed);
+        ContinueCount = scoped.Count(i => i.Status.IsPendingContinue());
+        OnPropertyChanged(nameof(TotalCount));
+        OnPropertyChanged(nameof(InProgressCount));
+        OnPropertyChanged(nameof(ContinueCount));
+        OnPropertyChanged(nameof(CompletedCount));
+    }
+
+    private List<TaskBoardItem> Scoped()
+    {
+        return _scope == HomeScope.Local
+            ? _items.Where(i => !i.IsOnline && i.Status != ProjectTaskStatus.Abandoned).ToList()
+            : _items.Where(i => i.Status != ProjectTaskStatus.Abandoned).ToList();
+    }
+
+    private void ApplyView()
+    {
+        IEnumerable<TaskBoardItem> query = Scoped();
+        query = _filter switch
+        {
+            "active" => query.Where(i => i.Status.IsActive()),
+            "continue" => query.Where(i => i.Status.IsPendingContinue()),
+            "completed" => query.Where(i => i.Status == ProjectTaskStatus.Completed),
+            _ => query
+        };
+
+        query = _selectedSortIndex switch
+        {
+            1 => query.OrderByDescending(i => i.CreatedAt),
+            2 => query.OrderByDescending(i => i.Status.IsActive()).ThenByDescending(i => i.LastAccessedAt),
+            3 => query.OrderByDescending(i => i.Status == ProjectTaskStatus.Completed).ThenByDescending(i => i.LastAccessedAt),
+            _ => query.OrderByDescending(i => i.LastAccessedAt)
+        };
+
+        var list = query.Select(i => new TaskCardViewModel(i)).ToList();
+        Tasks.Clear();
+        foreach (var card in list) Tasks.Add(card);
+        ShownCount = list.Count;
+        OnPropertyChanged(nameof(ShownCount));
+        OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(HasTasks));
+        OnPropertyChanged(nameof(EmptyText));
     }
 }

@@ -50,6 +50,8 @@ public sealed class OnlineViewModel : ObservableObject
     private string _queueSummary = "队列为空";
     private string _outputDirectory = "";
     private OnlineItemViewModel? _selectedItem;
+    private bool _isAudioMode;
+    private int _selectedAudioFormatIndex;
 
     public event Action? QueueChanged;
 
@@ -89,6 +91,7 @@ public sealed class OnlineViewModel : ObservableObject
         OpenSettingsCommand = new AsyncRelayCommand(() => _owner.ShowSettingsAsync(), onError: ex => SetStatus("打开设置失败：" + ex.Message, true));
         SelectCommand = new RelayCommand<OnlineItemViewModel>(item => { if (item is not null) SelectedItem = item; });
         BackCommand = new RelayCommand(() => _owner.NavigateHome());
+        SetModeCommand = new RelayCommand<string>(mode => IsAudioMode = string.Equals(mode, "audio", StringComparison.OrdinalIgnoreCase));
     }
 
     // ---------------- 绑定属性 ----------------
@@ -98,6 +101,42 @@ public sealed class OnlineViewModel : ObservableObject
         get => _urlInput;
         set => SetProperty(ref _urlInput, value ?? "");
     }
+
+    // ---------------- 视频 / 仅音频模式 ----------------
+
+    public bool IsAudioMode
+    {
+        get => _isAudioMode;
+        set
+        {
+            if (!SetProperty(ref _isAudioMode, value)) return;
+            OnPropertyChanged(nameof(IsVideoMode));
+            OnPropertyChanged(nameof(ModeHint));
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        }
+    }
+    public bool IsVideoMode => !_isAudioMode;
+    public string ModeHint => IsAudioMode
+        ? "仅音频模式：只下载最佳音频流（bestaudio），不下载视频流；默认保留原始编码，不转码；选择 MP3 / M4A / WAV 时用 FFmpeg 转换。下载后进入音频粗剪（音频播放器 + 波形 + I/O 打点）。"
+        : "视频模式：下载视频（含音频），解析后可选清晰度；下载完成后进入同一套视频粗剪流程。";
+    public IReadOnlyList<string> AudioFormatLabels { get; } = AudioFormats.All.Select(a => a.Title).ToList();
+    public int SelectedAudioFormatIndex
+    {
+        get => _selectedAudioFormatIndex;
+        set
+        {
+            int clamped = Math.Clamp(value, 0, AudioFormats.All.Count - 1);
+            if (!SetProperty(ref _selectedAudioFormatIndex, clamped)) return;
+            _owner.Settings.AudioFormat = AudioFormats.All[clamped].Id;
+            _ = SaveAudioFormatAsync();
+        }
+    }
+    private async Task SaveAudioFormatAsync()
+    {
+        try { await _settings.SaveAsync(_owner.Settings); }
+        catch (Exception ex) { Log.Debug(ex, "保存默认音频格式失败"); }
+    }
+    public RelayCommand<string> SetModeCommand { get; }
 
     public string StatusMessage
     {
@@ -241,6 +280,7 @@ public sealed class OnlineViewModel : ObservableObject
             var s = _owner.Settings;
             if (!string.IsNullOrWhiteSpace(s.OnlineOutputDirectory)) OutputDirectory = s.OnlineOutputDirectory;
             else if (string.IsNullOrWhiteSpace(OutputDirectory)) OutputDirectory = DefaultOutputDirectory;
+            SyncAudioFormatFromSettings(s);
             CookieSummary = BuildCookieSummary(s);
 
             await ReloadQueueAsync();
@@ -254,6 +294,16 @@ public sealed class OnlineViewModel : ObservableObject
     }
 
     /// <summary>设置保存后由主窗口调用：同步 Cookie/输出目录/yt-dlp 状态。</summary>
+    private void SyncAudioFormatFromSettings(AppSettings s)
+    {
+        var fmt = AudioFormats.Normalize(s.AudioFormat);
+        int idx = 0;
+        for (int i = 0; i < AudioFormats.All.Count; i++) if (AudioFormats.All[i].Id == fmt) { idx = i; break; }
+        if (_selectedAudioFormatIndex == idx) return;
+        _selectedAudioFormatIndex = idx;
+        OnPropertyChanged(nameof(SelectedAudioFormatIndex));
+    }
+
     public async Task OnSettingsChangedAsync()
     {
         var s = _owner.Settings;
@@ -365,10 +415,11 @@ public sealed class OnlineViewModel : ObservableObject
             return;
         }
         IsBusy = true;
-        SetStatus("正在解析视频信息，请稍候…", false);
+        var audioFormat = AudioFormats.All[Math.Clamp(_selectedAudioFormatIndex, 0, AudioFormats.All.Count - 1)].Id;
+        SetStatus(IsAudioMode ? "正在解析音频信息（仅音频模式），请稍候…" : "正在解析视频信息，请稍候…", false);
         try
         {
-            var result = await _download.AddUrlAsync(input);
+            var result = await _download.AddUrlAsync(input, IsAudioMode ? MediaMode.Audio : MediaMode.Video, audioFormat);
             ApplyTaskUpdate(result.Task);
             SelectedItem = Items.FirstOrDefault(i => i.Id == result.Task.Id) ?? SelectedItem;
             UrlInput = "";
@@ -520,6 +571,20 @@ public sealed class OnlineViewModel : ObservableObject
     }
 
     // ---------------- 任务操作 ----------------
+
+    internal async Task ChangeAudioFormatAsync(OnlineItemViewModel item, string audioFormat)
+    {
+        try
+        {
+            var updated = await _download.SetAudioFormatAsync(item.Id, audioFormat);
+            if (updated is not null) ApplyTaskUpdate(updated);
+        }
+        catch (Exception ex)
+        {
+            SetStatus("修改音频格式失败：" + ex.Message, true);
+            item.Update(item.TaskSnapshot);
+        }
+    }
 
     internal async Task ChangeFormatAsync(OnlineItemViewModel item, MediaFormat format)
     {

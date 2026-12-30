@@ -12,14 +12,23 @@ public interface IMediaDownloadService
     bool IsDownloading { get; }
     string? CurrentTaskId { get; }
 
-    /// <summary>解析链接并加入待处理队列。链接无效/不支持/解析失败抛出 <see cref="OnlineMediaException"/>。</summary>
+    /// <summary>解析链接并加入待处理队列（视频模式）。链接无效/不支持/解析失败抛出 <see cref="OnlineMediaException"/>。</summary>
     Task<AddUrlResult> AddUrlAsync(string rawInput, CancellationToken ct = default);
+
+    /// <summary>按指定媒体模式解析链接并入队：视频模式或仅音频模式（original / mp3 / m4a / wav）。</summary>
+    Task<AddUrlResult> AddUrlAsync(string rawInput, MediaMode mode, string audioFormat, CancellationToken ct = default);
+
+    /// <summary>按任务 ID 读取任务记录（含已移出队列的缓存记录）。</summary>
+    Task<DownloadTask?> GetTaskAsync(string taskId, CancellationToken ct = default);
 
     /// <summary>下载单个任务（已完成的直接返回；更新任务状态并触发事件，不向外抛出媒体错误）。</summary>
     Task<DownloadTask?> DownloadTaskAsync(string taskId, CancellationToken ct = default);
 
     /// <summary>修改任务所选清晰度（下载中/已完成的任务不可修改）。</summary>
     Task<DownloadTask?> SetFormatAsync(string taskId, MediaFormat format, CancellationToken ct = default);
+
+    /// <summary>修改仅音频任务的输出格式（original / mp3 / m4a / wav；下载中/已完成的任务不可修改）。</summary>
+    Task<DownloadTask?> SetAudioFormatAsync(string taskId, string audioFormat, CancellationToken ct = default);
 
     /// <summary>记录任务封面缓存路径（供界面展示）。</summary>
     Task SetThumbnailPathAsync(string taskId, string? thumbnailPath, CancellationToken ct = default);

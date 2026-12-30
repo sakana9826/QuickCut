@@ -16,7 +16,13 @@ public sealed class MediaInfo
     public string? PixelFormat { get; set; }
     public string? VideoProfile { get; set; }
     public int AudioStreams { get; set; }
+    /// <summary>是否包含视频流（纯音频文件为 false，此时 VideoCodec 为空串、Width/Height 为 0）。</summary>
+    public bool HasVideo { get; set; } = true;
+    public long AudioBitRateBps { get; set; }
+    public int AudioSampleRate { get; set; }
+    public int AudioChannels { get; set; }
     public bool HasAudio => AudioStreams > 0 && !string.IsNullOrWhiteSpace(AudioCodec);
+    public bool IsAudioOnly => !HasVideo;
 }
 
 public sealed class MediaAnalysis

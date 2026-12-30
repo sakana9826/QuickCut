@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows.Media;
 using QuickCut.App.Infrastructure;
+using QuickCut.Core.Models;
 using QuickCut.Core.OnlineMedia;
 using QuickCut.Core.OnlineMedia.Models;
 
@@ -55,6 +56,10 @@ public sealed class OnlineItemViewModel : ObservableObject
     public string DurationText => _task.DurationMs > 0 ? MediaFormat.FormatDuration((long)Math.Round(_task.DurationMs / 1000.0)) : "";
 
     public string FormatLabel => string.IsNullOrWhiteSpace(_task.FormatLabel) ? "最佳画质（自动）" : _task.FormatLabel;
+    public bool IsAudioMode => _task.MediaMode == MediaMode.Audio;
+    public bool IsVideoMode => !IsAudioMode;
+    public string ModeText => IsAudioMode ? "仅音频" : "视频";
+    public string FormatFieldLabel => IsAudioMode ? "音频格式" : "清晰度";
     public double ProgressPercent => _task.ProgressPercent;
     public string Phase => string.IsNullOrWhiteSpace(_task.Phase) ? "" : _task.Phase;
 
@@ -122,7 +127,8 @@ public sealed class OnlineItemViewModel : ObservableObject
             OnPropertyChanged(nameof(SelectedFormatIndex));
             if (_suppressFormatChange || value is null) return;
             if (!CanSelectFormat) return;
-            _ = _owner.ChangeFormatAsync(this, value.Format);
+            if (IsAudioMode) _ = _owner.ChangeAudioFormatAsync(this, value.Format.Id);
+            else _ = _owner.ChangeFormatAsync(this, value.Format);
         }
     }
 
@@ -144,7 +150,8 @@ public sealed class OnlineItemViewModel : ObservableObject
             nameof(HasError), nameof(IsDownloading), nameof(IsCompleted), nameof(IsFailed), nameof(IsCancelled),
             nameof(IsReady), nameof(CanDownload), nameof(CanCancel), nameof(CanRemove), nameof(CanSelectFormat),
             nameof(CanCut), nameof(ShowDownloadButton), nameof(ShowRetryButton), nameof(ShowCancelButton),
-            nameof(ShowCutButton), nameof(ShowCompleted), nameof(SelectedFormatOption), nameof(SelectedFormatIndex));
+            nameof(ShowCutButton), nameof(ShowCompleted), nameof(SelectedFormatOption), nameof(SelectedFormatIndex),
+            nameof(IsAudioMode), nameof(IsVideoMode), nameof(ModeText), nameof(FormatFieldLabel), nameof(HasFormatOptions));
     }
 
     public void ReloadThumbnail()
@@ -154,6 +161,24 @@ public sealed class OnlineItemViewModel : ObservableObject
 
     private void BuildFormats()
     {
+        if (IsAudioMode)
+        {
+            var audioSig = "audio#" + AudioFormats.Normalize(_task.AudioFormat);
+            if (audioSig == _formatSignature && FormatOptions.Count > 0) return;
+            _formatSignature = audioSig;
+            _suppressFormatChange = true;
+            try
+            {
+                FormatOptions.Clear();
+                foreach (var (id, title) in AudioFormats.All)
+                    FormatOptions.Add(new FormatOption { Format = new MediaFormat { Id = id, Label = title, Extension = id == AudioFormats.Original ? "m4a" : id, IsBest = id == AudioFormats.Original } });
+                var current = AudioFormats.Normalize(_task.AudioFormat);
+                _selectedFormatOption = FormatOptions.FirstOrDefault(o => string.Equals(o.Format.Id, current, StringComparison.OrdinalIgnoreCase)) ?? FormatOptions.FirstOrDefault();
+            }
+            finally { _suppressFormatChange = false; }
+            return;
+        }
+
         var signature = string.Join("|", _task.Formats.Select(f => f.Id)) + "#" + _task.FormatSelector;
         if (signature == _formatSignature && FormatOptions.Count > 0) return;
         _formatSignature = signature;

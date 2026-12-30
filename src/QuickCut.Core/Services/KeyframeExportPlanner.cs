@@ -67,6 +67,37 @@ public static class KeyframeExportPlanner
         aStart < bEnd && bStart < aEnd;
 }
 
+/// <summary>
+/// 音频片段截取范围规划：音频没有关键帧概念，范围直接取请求区间（夹在 [0, 时长] 内）。
+/// 实际截取精度受音频编码帧长度限制（如 AAC 1024 采样/帧，约 21–23ms），导出说明中会如实提示。
+/// </summary>
+public static class AudioClipPlanner
+{
+    public static KeyframePlan Plan(long requestedStartMs, long requestedEndMs, long durationMs)
+    {
+        if (durationMs <= 0 || requestedEndMs <= requestedStartMs)
+        {
+            return new KeyframePlan
+            {
+                RequestedStartMs = requestedStartMs,
+                RequestedEndMs = requestedEndMs,
+                ActualStartMs = Math.Max(0, requestedStartMs),
+                ActualEndMs = Math.Max(requestedStartMs, requestedEndMs)
+            };
+        }
+        long start = Math.Clamp(requestedStartMs, 0, durationMs);
+        long end = Math.Clamp(requestedEndMs, 0, durationMs);
+        if (end <= start) end = Math.Min(durationMs, start + 1);
+        return new KeyframePlan
+        {
+            RequestedStartMs = start,
+            RequestedEndMs = end,
+            ActualStartMs = start,
+            ActualEndMs = end
+        };
+    }
+}
+
 /// <summary>基于真实帧时间戳表（ffprobe 帧/包时间戳）的定位工具，支持变帧率。</summary>
 public static class FrameTimeline
 {

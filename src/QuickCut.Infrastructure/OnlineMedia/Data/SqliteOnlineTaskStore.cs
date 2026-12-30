@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using QuickCut.Core.Models;
 using QuickCut.Core.OnlineMedia.Models;
 using QuickCut.Core.OnlineMedia.Services;
 
@@ -61,9 +62,12 @@ public sealed class SqliteOnlineTaskStore : IOnlineTaskStore
                 wal.CommandText = "PRAGMA journal_mode = WAL;";
                 await wal.ExecuteNonQueryAsync(ct);
             }
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = SchemaSql;
-            await cmd.ExecuteNonQueryAsync(ct);
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = SchemaSql;
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+            await EnsureColumnsAsync(conn, ct);
             _initialized = true;
         }
         finally
@@ -108,7 +112,9 @@ public sealed class SqliteOnlineTaskStore : IOnlineTaskStore
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             started_at TEXT NULL,
-            completed_at TEXT NULL
+            completed_at TEXT NULL,
+            media_mode TEXT NOT NULL DEFAULT 'video',
+            audio_format TEXT NOT NULL DEFAULT 'original'
         );
         CREATE INDEX IF NOT EXISTS ix_download_tasks_remote ON download_tasks(platform, remote_id);
         CREATE INDEX IF NOT EXISTS ix_download_tasks_status ON download_tasks(status);
@@ -116,12 +122,35 @@ public sealed class SqliteOnlineTaskStore : IOnlineTaskStore
         CREATE INDEX IF NOT EXISTS ix_download_tasks_queue ON download_tasks(in_queue);
         """;
 
+    /// <summary>轻量迁移：旧数据库补上媒体模式 / 音频格式列（视频 / 仅音频模式）。</summary>
+    private static async Task EnsureColumnsAsync(SqliteConnection conn, CancellationToken ct)
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var info = conn.CreateCommand())
+        {
+            info.CommandText = "PRAGMA table_info(download_tasks)";
+            await using var r = await info.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct)) existing.Add(r.GetString(1));
+        }
+        foreach (var (name, ddl) in new[]
+                 {
+                     ("media_mode", "ALTER TABLE download_tasks ADD COLUMN media_mode TEXT NOT NULL DEFAULT 'video'"),
+                     ("audio_format", "ALTER TABLE download_tasks ADD COLUMN audio_format TEXT NOT NULL DEFAULT 'original'")
+                 })
+        {
+            if (existing.Contains(name)) continue;
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = ddl;
+            await alter.ExecuteNonQueryAsync(ct);
+        }
+    }
+
     private const string SelectColumns = """
         SELECT id, url, platform, remote_id, extractor, title, uploader, duration_ms, thumbnail_url, thumbnail_path,
                format_selector, format_label, extension, video_width, video_height, estimated_size_bytes,
                status, progress_percent, downloaded_bytes, total_bytes, speed_bps, eta_seconds, phase,
                file_path, file_size_bytes, error_message, error_detail, source_video_id, sort_order, in_queue,
-               formats_json, created_at, updated_at, started_at, completed_at
+               formats_json, created_at, updated_at, started_at, completed_at, media_mode, audio_format
         FROM download_tasks
         """;
 
@@ -181,13 +210,13 @@ public sealed class SqliteOnlineTaskStore : IOnlineTaskStore
                 format_selector, format_label, extension, video_width, video_height, estimated_size_bytes,
                 status, progress_percent, downloaded_bytes, total_bytes, speed_bps, eta_seconds, phase,
                 file_path, file_size_bytes, error_message, error_detail, source_video_id, sort_order, in_queue,
-                formats_json, created_at, updated_at, started_at, completed_at)
+                formats_json, created_at, updated_at, started_at, completed_at, media_mode, audio_format)
             VALUES (
                 $id, $url, $platform, $remote_id, $extractor, $title, $uploader, $duration_ms, $thumbnail_url, $thumbnail_path,
                 $format_selector, $format_label, $extension, $video_width, $video_height, $estimated_size_bytes,
                 $status, $progress_percent, $downloaded_bytes, $total_bytes, $speed_bps, $eta_seconds, $phase,
                 $file_path, $file_size_bytes, $error_message, $error_detail, $source_video_id, $sort_order, $in_queue,
-                $formats_json, $created_at, $updated_at, $started_at, $completed_at)
+                $formats_json, $created_at, $updated_at, $started_at, $completed_at, $media_mode, $audio_format)
             """;
         BindTask(cmd, task);
         await cmd.ExecuteNonQueryAsync(ct);
@@ -209,7 +238,7 @@ public sealed class SqliteOnlineTaskStore : IOnlineTaskStore
                 file_path = $file_path, file_size_bytes = $file_size_bytes, error_message = $error_message,
                 error_detail = $error_detail, source_video_id = $source_video_id, sort_order = $sort_order,
                 in_queue = $in_queue, formats_json = $formats_json, created_at = $created_at, updated_at = $updated_at,
-                started_at = $started_at, completed_at = $completed_at
+                started_at = $started_at, completed_at = $completed_at, media_mode = $media_mode, audio_format = $audio_format
             WHERE id = $id
             """;
         BindTask(cmd, task);
@@ -289,6 +318,8 @@ public sealed class SqliteOnlineTaskStore : IOnlineTaskStore
         cmd.Parameters.AddWithValue("$updated_at", ToText(t.UpdatedAt));
         cmd.Parameters.AddWithValue("$started_at", t.StartedAt.HasValue ? ToText(t.StartedAt.Value) : DBNull.Value);
         cmd.Parameters.AddWithValue("$completed_at", t.CompletedAt.HasValue ? ToText(t.CompletedAt.Value) : DBNull.Value);
+        cmd.Parameters.AddWithValue("$media_mode", t.MediaMode == MediaMode.Audio ? "audio" : "video");
+        cmd.Parameters.AddWithValue("$audio_format", string.IsNullOrWhiteSpace(t.AudioFormat) ? "original" : t.AudioFormat.Trim().ToLowerInvariant());
     }
 
     private static DownloadTask ReadTask(SqliteDataReader r)
@@ -329,7 +360,9 @@ public sealed class SqliteOnlineTaskStore : IOnlineTaskStore
             CreatedAt = FromText(r.GetString(31)),
             UpdatedAt = FromText(r.GetString(32)),
             StartedAt = r.IsDBNull(33) ? null : FromText(r.GetString(33)),
-            CompletedAt = r.IsDBNull(34) ? null : FromText(r.GetString(34))
+            CompletedAt = r.IsDBNull(34) ? null : FromText(r.GetString(34)),
+            MediaMode = r.IsDBNull(35) || !string.Equals(r.GetString(35), "audio", StringComparison.OrdinalIgnoreCase) ? MediaMode.Video : MediaMode.Audio,
+            AudioFormat = r.IsDBNull(36) ? "original" : r.GetString(36)
         };
         return task;
     }

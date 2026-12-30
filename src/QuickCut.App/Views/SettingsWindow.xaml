@@ -103,7 +103,7 @@
                                           DisplayMemberPath="Label" />
                                 <TextBlock Grid.Column="2" Text="保存后立即生效" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="12,0,0,0" />
                             </Grid>
-                            <Grid>
+                            <Grid Margin="0,0,0,12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="96" />
                                     <ColumnDefinition Width="220" />
@@ -113,6 +113,18 @@
                                 <ComboBox Grid.Column="1" Height="36" ItemsSource="{Binding PresetOptions}" SelectedIndex="{Binding SelectedPresetIndex, Mode=TwoWay}"
                                           DisplayMemberPath="Name" />
                                 <TextBlock Grid.Column="2" Text="新建片段时若没有「上次选择」，则自动勾选此预设" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                           VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap" />
+                            </Grid>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="96" />
+                                    <ColumnDefinition Width="220" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="默认音频格式" FontSize="13" VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="1" Height="36" ItemsSource="{Binding AudioFormatOptions}" SelectedIndex="{Binding SelectedAudioFormatIndex, Mode=TwoWay}"
+                                          DisplayMemberPath="Label" />
+                                <TextBlock Grid.Column="2" Text="「仅音频模式」下载时默认使用；默认保留原始编码，不额外转码" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
                                            VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap" />
                             </Grid>
                         </StackPanel>

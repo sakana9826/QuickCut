@@ -40,6 +40,26 @@ public static class BrushHelper
         _ => Resource("TextSecondaryBrush", "#ADA9C2")
     };
 
+    /// <summary>首页任务状态颜色：等待/暂停=警示黄，运行中=信息蓝，失败=红，完成=绿，放弃=灰。</summary>
+    public static Brush ForTaskStatus(ProjectTaskStatus status) => status switch
+    {
+        ProjectTaskStatus.Completed => Resource("SuccessBrush", "#4ADE80"),
+        ProjectTaskStatus.DownloadFailed or ProjectTaskStatus.ExportFailed => Resource("DangerBrush", "#F87171"),
+        ProjectTaskStatus.Downloading or ProjectTaskStatus.Cutting or ProjectTaskStatus.Exporting or ProjectTaskStatus.DownloadCompleted => Resource("InfoBrush", "#38BDF8"),
+        ProjectTaskStatus.Waiting or ProjectTaskStatus.WaitingExport or ProjectTaskStatus.Paused => Resource("WarningBrush", "#FBBF24"),
+        ProjectTaskStatus.Abandoned => Resource("TextMutedBrush", "#7A7690"),
+        _ => Resource("TextSecondaryBrush", "#ADA9C2")
+    };
+
+    public static Brush ForTaskStatusSoft(ProjectTaskStatus status) => status switch
+    {
+        ProjectTaskStatus.Completed => Resource("SuccessSoftBrush", "#143024"),
+        ProjectTaskStatus.DownloadFailed or ProjectTaskStatus.ExportFailed => Resource("DangerSoftBrush", "#3A1C22"),
+        ProjectTaskStatus.Downloading or ProjectTaskStatus.Cutting or ProjectTaskStatus.Exporting or ProjectTaskStatus.DownloadCompleted => Resource("InfoSoftBrush", "#122B3A"),
+        ProjectTaskStatus.Waiting or ProjectTaskStatus.WaitingExport or ProjectTaskStatus.Paused => Resource("WarningSoftBrush", "#372B12"),
+        _ => Resource("Surface2Brush", "#1C1C29")
+    };
+
     public static Brush ForClipStatusSoft(ClipExportStatus status) => status switch
     {
         ClipExportStatus.Exported => Resource("SuccessSoftBrush", "#143024"),

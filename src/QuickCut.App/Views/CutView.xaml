@@ -156,7 +156,7 @@
                         <TextBlock Text="{Binding LoadingText}" FontSize="12" Foreground="{DynamicResource AccentHoverBrush}" Margin="12,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
                     <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                               Text="时间轴：点击定位 · 拖动播放头 · 拖动 I / O 握柄调整 · 滚轮 ±1 秒" />
+                               Text="{Binding PreviewHintText}" />
                 </Grid>
 
                 <!-- 预览画面 -->
@@ -184,6 +184,51 @@
                                 </StackPanel>
                             </Grid>
                         </vlc:VideoView>
+
+                        <!-- 音频模式面板：覆盖在预览画面之上（VideoView 仍留在可视树中，避免 libvlc 丢失窗口句柄）；
+                             纯音频素材不会把音频当视频交给视频播放器，而是用音频播放器 + 波形 + 进度来粗剪 -->
+                        <Grid Background="{DynamicResource VideoBgBrush}" Visibility="{Binding IsAudioMode, Converter={StaticResource BoolToVis}}">
+                            <StackPanel VerticalAlignment="Center" Margin="26,0">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <Border Width="42" Height="42" CornerRadius="12" Background="{DynamicResource AccentSoftBrush}"
+                                            BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                        <TextBlock Text="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="18" Foreground="{DynamicResource AccentHoverBrush}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Margin="12,0,0,0" VerticalAlignment="Center" MaxWidth="440">
+                                        <TextBlock Text="{Binding VideoTitle}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding AudioMetaText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Border Style="{StaticResource PillBorderStyle}" Padding="9,3" Margin="12,0,0,0" VerticalAlignment="Center"
+                                            Background="{DynamicResource InfoSoftBrush}" BorderBrush="{DynamicResource InfoBrush}">
+                                        <TextBlock Text="音频播放器 · 仅音频" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource InfoBrush}" />
+                                    </Border>
+                                </StackPanel>
+
+                                <Border Margin="0,18,0,0" Height="150" CornerRadius="10" Background="{DynamicResource SurfaceBrush}"
+                                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" ClipToBounds="True"
+                                        Cursor="Hand" MouseLeftButtonDown="Waveform_MouseLeftButtonDown" ToolTip="点击波形定位播放位置">
+                                    <Grid>
+                                        <Image Source="{Binding WaveformImage}" Stretch="Fill" Margin="8,10"
+                                               Visibility="{Binding HasWaveform, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="正在生成音频波形…" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   Visibility="{Binding HasWaveform, Converter={StaticResource InverseBoolToVis}}" />
+                                    </Grid>
+                                </Border>
+
+                                <ProgressBar Margin="2,12,2,0" Height="7" Maximum="{Binding DurationMs, Mode=OneWay}"
+                                             Value="{Binding CurrentTimeMs, Mode=OneWay}" />
+                                <Grid Margin="2,8,2,0">
+                                    <TextBlock Text="波形：点击定位 · I 入点 · O 出点 · Enter 确认音频片段 · ← → 后退/前进 0.2 秒"
+                                               FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                    <TextBlock HorizontalAlignment="Right" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                               Text="导出：音频流复制（优先不重编码）" />
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
                     </Grid>
                 </Border>
 
@@ -397,7 +442,7 @@
                     <!-- 底部提示 -->
                     <Border Grid.Row="2" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="16,10">
                         <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" LineHeight="18"
-                                   Text="导出使用 FFmpeg Stream Copy：保持原编码 / 音轨 / 帧率，不重新编码；起止点向外对齐关键帧，实际范围见卡片说明。" />
+                                   Text="{Binding AudioHintText}" />
                     </Border>
                 </Grid>
             </Border>
@@ -444,14 +489,24 @@
                 <TextBlock Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="18,0,18,0" FontSize="12"
                            Foreground="{DynamicResource TextSecondaryBrush}" Text="{Binding ClipStatusLine}" />
 
-                <!-- 完成当前视频 -->
-                <Button Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}" Height="44" Padding="20,0" Command="{Binding CompleteVideoCommand}"
-                        ToolTip="检查片段 / 输出目录 / 文件名冲突后，按列表顺序批量导出；全部成功后自动进入下一个视频">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
-                        <TextBlock Text="完成当前视频" Margin="9,0,0,0" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
+                <!-- 放弃当前视频 + 完成当前视频 -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource SecondaryButtonStyle}" Height="44" Padding="15,0" Margin="0,0,10,0" FontSize="13"
+                            Command="{Binding AbandonVideoCommand}" Foreground="{DynamicResource DangerBrush}" BorderBrush="{DynamicResource DangerBorderBrush}"
+                            ToolTip="放弃当前视频：从处理队列移除，未导出的片段一并放弃；原始视频不会被删除，已成功导出的片段会保留">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE74D;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="放弃当前视频" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource PrimaryButtonStyle}" Height="44" Padding="20,0" Command="{Binding CompleteVideoCommand}"
+                            ToolTip="检查片段 / 输出目录 / 文件名冲突后，按列表顺序批量导出；全部成功后自动进入下一个视频">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
+                            <TextBlock Text="完成当前视频" Margin="9,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
             </Grid>
         </Border>
 

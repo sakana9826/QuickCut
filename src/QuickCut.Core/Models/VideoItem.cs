@@ -31,9 +31,13 @@ public sealed class VideoItem
     public string? OnlineTaskId { get; set; }
     /// <summary>在线视频平台键（youtube / bilibili / xiaohongshu / douyin / tiktok）。</summary>
     public string? Platform { get; set; }
+    /// <summary>所属本地文件夹任务 ID（tasks 表）；旧版本遗留的单一本地项目为 null。</summary>
+    public string? TaskId { get; set; }
 
     public bool IsOnline => Source == VideoSource.Online;
-    public bool IsAnalyzed => DurationMs > 0 && !string.IsNullOrWhiteSpace(VideoCodec);
+    /// <summary>纯音频素材（在线「仅音频模式」下载的音频，或本身没有视频流）：没有视频画面，用音频播放器与波形粗剪。</summary>
+    public bool IsAudioOnly => string.IsNullOrWhiteSpace(VideoCodec) || Width <= 0;
+    public bool IsAnalyzed => DurationMs > 0 && (!string.IsNullOrWhiteSpace(VideoCodec) || !string.IsNullOrWhiteSpace(AudioCodec));
 }
 
 public sealed class ClipItem

@@ -25,6 +25,8 @@ public sealed class CutViewModel : ObservableObject
     private readonly IThumbnailService _thumbnails;
     private readonly ISettingsService _settingsService;
     private readonly IDialogService _dialogs;
+    private readonly LocalTaskService _localTasks;
+    private readonly IWaveformService _waveform;
     private readonly Dispatcher _dispatcher;
 
     private readonly DispatcherTimer _pollTimer;
@@ -61,7 +63,9 @@ public sealed class CutViewModel : ObservableObject
         IVlcPlaybackService playback,
         IThumbnailService thumbnails,
         ISettingsService settingsService,
-        IDialogService dialogs)
+        IDialogService dialogs,
+        LocalTaskService localTasks,
+        IWaveformService waveform)
     {
         _owner = owner;
         _repo = repo;
@@ -71,6 +75,8 @@ public sealed class CutViewModel : ObservableObject
         _thumbnails = thumbnails;
         _settingsService = settingsService;
         _dialogs = dialogs;
+        _localTasks = localTasks;
+        _waveform = waveform;
         _dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
 
         _pollTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(80) };
@@ -119,6 +125,44 @@ public sealed class CutViewModel : ObservableObject
         RetryFailedItemCommand = new AsyncRelayCommand<ExportFailureViewModel>(RetryFailedItemAsync, f => f is not null && !IsExporting, OnCommandError);
         CloseExportResultCommand = new RelayCommand(() => ShowExportResult = false);
         ExportResultNextCommand = new AsyncRelayCommand(GoNextFromResultAsync, () => !IsExporting, OnCommandError);
+        AbandonVideoCommand = new AsyncRelayCommand(AbandonVideoAsync, () => _current is not null && !IsLoadingVideo, OnCommandError);
+    }
+
+    /// <summary>当前粗剪会话所属的本地文件夹任务 ID（旧版单一本地项目 / 在线会话为 null）。</summary>
+    public string? CurrentTaskId { get; set; }
+
+    private async Task UpdateTaskStateAsync(ProjectTaskStatus? status, string? currentItemId = null)
+    {
+        if (string.IsNullOrWhiteSpace(CurrentTaskId)) return;
+        try
+        {
+            var task = await _repo.GetTaskAsync(CurrentTaskId!);
+            if (task is null) return;
+            if (currentItemId is not null) task.CurrentItemId = currentItemId;
+            if (status.HasValue)
+            {
+                // 已完成 / 导出失败 / 已放弃的任务不被「暂停」覆盖
+                bool protectedStatus = task.Status is ProjectTaskStatus.Completed or ProjectTaskStatus.ExportFailed or ProjectTaskStatus.Abandoned;
+                if (!(protectedStatus && status.Value == ProjectTaskStatus.Paused))
+                    task.Status = status.Value;
+            }
+            task.LastAccessedAt = DateTimeOffset.Now;
+            task.UpdatedAt = DateTimeOffset.Now;
+            await _repo.UpsertTaskAsync(task);
+        }
+        catch (Exception ex) { Log.Warning(ex, "更新本地任务状态失败"); }
+    }
+
+    private async Task RefreshTaskStatsAsync()
+    {
+        if (string.IsNullOrWhiteSpace(CurrentTaskId)) return;
+        try
+        {
+            var task = await _localTasks.RefreshStatsAsync(CurrentTaskId!);
+            if (task.Status is ProjectTaskStatus.Cutting or ProjectTaskStatus.Exporting or ProjectTaskStatus.WaitingExport)
+                await UpdateTaskStateAsync(ProjectTaskStatus.Paused);
+        }
+        catch (Exception ex) { Log.Warning(ex, "刷新任务进度失败"); }
     }
 
     private void OnCommandError(Exception ex)
@@ -184,6 +228,34 @@ public sealed class CutViewModel : ObservableObject
         }
     }
     public bool IsVfr => _current?.IsVfr ?? false;
+    /// <summary>当前素材是否为纯音频（在线「仅音频模式」下载的音频 / 无视频流的音频文件）：显示音频播放器与波形，不显示视频画面。</summary>
+    public bool IsAudioMode => _current?.IsAudioOnly ?? false;
+    public bool IsVideoMode => !IsAudioMode;
+    private ImageSource? _waveformImage;
+    public ImageSource? WaveformImage { get => _waveformImage; private set { if (SetProperty(ref _waveformImage, value)) OnPropertyChanged(nameof(HasWaveform)); } }
+    public bool HasWaveform => _waveformImage is not null;
+    public string AudioModeBadge => IsAudioMode ? "仅音频" : "";
+    public string AudioMetaText
+    {
+        get
+        {
+            var c = _current;
+            if (c is null) return "";
+            if (!c.IsAudioOnly) return "";
+            var parts = new List<string> { "音频" };
+            if (!string.IsNullOrWhiteSpace(c.AudioCodec)) parts.Add(c.AudioCodec!.ToUpperInvariant());
+            if (c.DurationMs > 0) parts.Add(TimeFormatter.Format(c.DurationMs));
+            if (!string.IsNullOrWhiteSpace(c.Extension)) parts.Add(c.Extension.TrimStart('.').ToUpperInvariant());
+            if (c.FileSizeBytes > 0) parts.Add(c.FileSizeBytes >= 1048576 ? $"{c.FileSizeBytes / 1048576.0:0.0} MB" : $"{c.FileSizeBytes / 1024.0:0} KB");
+            return string.Join(" · ", parts);
+        }
+    }
+    public string AudioHintText => IsAudioMode
+        ? "音频片段导出使用音频流复制（不重编码），截取精度受音频编码帧限制（约 20 毫秒级）；波形图点击即可定位。"
+        : "导出使用 FFmpeg Stream Copy：保持原编码 / 音轨 / 帧率，不重新编码；起止点向外对齐关键帧，实际范围见卡片说明。";
+    public string PreviewHintText => IsAudioMode
+        ? "波形：点击定位 · ← → 后退/前进 0.2 秒 · Shift + ← → ±1 秒"
+        : "时间轴：点击定位 · 拖动播放头 · 拖动 I / O 握柄调整 · 滚轮 ±1 秒";
     public string VideoMetaText
     {
         get
@@ -242,6 +314,12 @@ public sealed class CutViewModel : ObservableObject
         OnPropertyChanged(nameof(ClipsHeaderText));
         OnPropertyChanged(nameof(ClipStatusLine));
         SubtitleChanged?.Invoke();
+        OnPropertyChanged(nameof(IsAudioMode));
+        OnPropertyChanged(nameof(IsVideoMode));
+        OnPropertyChanged(nameof(AudioModeBadge));
+        OnPropertyChanged(nameof(AudioHintText));
+        OnPropertyChanged(nameof(PreviewHintText));
+        OnPropertyChanged(nameof(AudioMetaText));
     }
 
     private VideoRowViewModel? _selectedVideoRow;
@@ -540,6 +618,7 @@ public sealed class CutViewModel : ObservableObject
     public AsyncRelayCommand<ExportFailureViewModel> RetryFailedItemCommand { get; }
     public RelayCommand CloseExportResultCommand { get; }
     public AsyncRelayCommand ExportResultNextCommand { get; }
+    public AsyncRelayCommand AbandonVideoCommand { get; }
 
     // ===== 生命周期 =====
     public async Task LoadAsync(ProjectState project, IReadOnlyList<VideoItem> videos, AppSettings settings)
@@ -580,6 +659,7 @@ public sealed class CutViewModel : ObservableObject
         _isScrubbing = false;
         if (IsExporting) return;
         PersistProgress();
+        await UpdateTaskStateAsync(ProjectTaskStatus.Paused);
         DetachPreview();
         try { await _playback.StopAsync(); } catch (Exception ex) { Log.Debug(ex, "停止播放失败"); }
         IsPlaying = false;
@@ -726,6 +806,7 @@ public sealed class CutViewModel : ObservableObject
             ShowExportResult = false;
 
             _current = row?.Video;
+            WaveformImage = null;
             Clips.Clear();
             _clips = new List<ClipItem>();
             ApplyMarks(null, null);
@@ -745,6 +826,7 @@ public sealed class CutViewModel : ObservableObject
             IsLoadingVideo = true;
             _project.CurrentVideoId = video.Id;
             try { await _repo.SetCurrentVideoAsync(video.Id); } catch (Exception ex) { Log.Warning(ex, "保存当前视频失败"); }
+            await UpdateTaskStateAsync(ProjectTaskStatus.Cutting, video.Id);
 
             if (video.Status == VideoStatus.Pending)
             {
@@ -850,6 +932,26 @@ public sealed class CutViewModel : ObservableObject
             IsLoadingVideo = false;
             _autosaveAccum = 0;
             if (!_pollTimer.IsEnabled) _pollTimer.Start();
+
+            // 纯音频素材：用 FFmpeg 生成/读取缓存的波形图（不读整文件、不阻塞播放）
+            if (video.IsAudioOnly)
+            {
+                string audioPath = video.FilePath;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var wave = await _waveform.GenerateWaveformAsync(audioPath);
+                        if (string.IsNullOrEmpty(wave)) return;
+                        _ = _dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (!_active || _current is null || !string.Equals(_current.FilePath, audioPath, StringComparison.OrdinalIgnoreCase)) return;
+                            WaveformImage = ImageLoader.Load(wave, 1400);
+                        }));
+                    }
+                    catch (Exception ex) { Log.Debug(ex, "加载音频波形失败"); }
+                });
+            }
 
             if (start > 500)
                 SetStatus($"已从上次位置 {TimeFormatter.Format(start)} 继续 · Space 播放/暂停 · I 入点 · O 出点 · Enter 确认片段", StatusTone.Info);
@@ -969,6 +1071,13 @@ public sealed class CutViewModel : ObservableObject
     {
         if (!EnsurePlayable()) return;
         if (_isScrubbing) return;
+        if (IsAudioMode)
+        {
+            // 音频没有视频帧：← → 每次后退 / 前进 0.2 秒（Shift + ← → 仍是 ±1 秒）
+            SeekTo(CurrentTimeMs + direction * 200L, silent: false, label: direction < 0 ? "后退 0.2 秒" : "前进 0.2 秒");
+            RaiseMarkProps();
+            return;
+        }
         long before = _playback.IsPlaying ? _playback.CurrentTimeMs : CurrentTimeMs;
         long fallback = _frames.Length >= 2 ? Math.Max(1, _frames[1] - _frames[0]) : FallbackFrameStepMs();
         long result = await _playback.StepFrameAsync(direction, _frames, fallback);
@@ -1086,6 +1195,9 @@ public sealed class CutViewModel : ObservableObject
 
     public void RequestSeek(long ms) => SeekTo(ms, silent: true);
 
+    /// <summary>点击波形定位后在状态栏显示定位结果。</summary>
+    public void ShowSeekStatus(long ms) => SetStatus($"已定位 → {TimeFormatter.Format(ms)}", StatusTone.Info);
+
     public void RequestWheelSeek(int steps) => JumpBy(steps * 1000L);
 
     // ===== 标记 =====
@@ -1188,7 +1300,9 @@ public sealed class CutViewModel : ObservableObject
             return;
         }
 
-        var plan = KeyframeExportPlanner.Plan(inMs, outMs, _keyframes, DurationMs);
+        var plan = video.IsAudioOnly
+            ? AudioClipPlanner.Plan(inMs, outMs, DurationMs)
+            : KeyframeExportPlanner.Plan(inMs, outMs, _keyframes, DurationMs);
         int number = Math.Max(1, video.NextClipNumber);
         var vm = new ClipConfirmViewModel(video, inMs, outMs, _clips.ToList(), plan, tags, presets, _settings, number, DurationMs);
         Log.Debug("[Cut] 打开确认窗 #{Number}", number);
@@ -1251,11 +1365,11 @@ public sealed class CutViewModel : ObservableObject
         _currentRow?.Refresh();
         RaiseCurrentVideoProps();
 
-        // 缩略图：后台生成，不阻塞界面
+        // 缩略图：后台生成，不阻塞界面（纯音频素材没有视频帧，不生成缩略图）
         string filePath = video.FilePath;
         string clipId = clip.Id;
         long thumbMs = inMs;
-        _ = Task.Run(async () =>
+        if (!video.IsAudioOnly) _ = Task.Run(async () =>
         {
             try
             {
@@ -1489,6 +1603,7 @@ public sealed class CutViewModel : ObservableObject
         try { await _repo.UpdateVideoAsync(source); } catch (Exception ex) { Log.Warning(ex, "保存视频状态失败"); }
         _currentRow?.Refresh();
         RaiseCurrentVideoProps();
+        await RefreshTaskStatsAsync();
 
         if (allExported)
         {
@@ -1620,4 +1735,138 @@ public sealed class CutViewModel : ObservableObject
         await OpenVideoAsync(next, resumePosition: true);
     }
 
+    // ===== 放弃当前视频 =====
+
+    /// <summary>
+    /// 放弃当前视频：先二次确认；正在导出时先安全取消；删除未导出片段记录；保留已成功导出的片段（记录 + 文件）；
+    /// 把视频从当前处理队列移除；有已导出片段时保留视频记录并标记完成；在线视频释放缓存引用（不误删仍被引用的缓存）；
+    /// 绝不删除原始视频文件。完成后自动加载下一个视频，没有下一个则返回首页。
+    /// </summary>
+    private async Task AbandonVideoAsync()
+    {
+        if (_current is null || IsLoadingVideo) return;
+        var video = _current;
+        if (IsExporting) { _autoAdvanceTimer.Stop(); }
+
+        var exportedBefore = _clips.Count(c => c.ExportStatus == ClipExportStatus.Exported);
+        string message = "确定放弃当前视频吗？该视频将从当前处理队列中移除，未导出的片段也将一并放弃。原始视频文件不会被删除。";
+        if (exportedBefore > 0)
+            message += $"\n\n该视频已有 {exportedBefore} 个片段成功导出：这些已导出的片段记录与磁盘文件会保留。";
+        if (IsExporting)
+            message += "\n\n当前正在导出：确认后会先安全取消正在进行的导出（已完成的片段不受影响）。";
+        if (!_dialogs.Confirm("放弃当前视频？", message, "确认放弃", "取消", danger: true)) return;
+
+        // 1) 正在导出：先安全取消并等待当前任务收尾（不删除任何已成功导出的文件）
+        if (IsExporting)
+        {
+            try { _exportCts?.Cancel(); } catch { /* 忽略 */ }
+            if (ActiveExportTaskInternal is not null)
+            {
+                try { await Task.WhenAny(ActiveExportTaskInternal, Task.Delay(8000)); } catch { /* 忽略 */ }
+            }
+            for (int i = 0; i < 60 && IsExporting; i++) await Task.Delay(100);
+            if (IsExporting)
+            {
+                SetStatus("导出尚未安全停止，请稍候再试一次放弃当前视频。", StatusTone.Warning);
+                return;
+            }
+        }
+        if (_playback.IsPlaying) _playback.Pause();
+        _autoAdvanceTimer.Stop();
+        _toastTimer.Stop();
+        ShowExportResult = false;
+        ExportFailures.Clear();
+        HasExportFailures = false;
+
+        // 2) 以数据库为准：删除未导出片段记录，保留已导出片段
+        List<ClipItem> exportedNow;
+        try
+        {
+            var clips = await _repo.GetClipsAsync(video.Id);
+            foreach (var clip in clips.Where(c => c.ExportStatus != ClipExportStatus.Exported))
+            {
+                await _repo.DeleteClipAsync(clip.Id);
+                if (!string.IsNullOrEmpty(clip.ThumbnailPath))
+                {
+                    try { if (File.Exists(clip.ThumbnailPath)) File.Delete(clip.ThumbnailPath); } catch { /* 忽略 */ }
+                }
+            }
+            exportedNow = clips.Where(c => c.ExportStatus == ClipExportStatus.Exported).ToList();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "放弃当前视频：清理未导出片段失败");
+            SetStatus("放弃失败：" + ex.Message, StatusTone.Error);
+            return;
+        }
+
+        // 3) 视频记录：有已导出片段则保留记录并标记完成；否则从处理队列移除记录（片段级联删除，磁盘文件不动）
+        bool keepRecord = exportedNow.Count > 0;
+        try
+        {
+            if (keepRecord)
+            {
+                video.Status = VideoStatus.Completed;
+                video.InPointMs = null;
+                video.OutPointMs = null;
+                video.ErrorMessage = null;
+                video.UpdatedAt = DateTimeOffset.Now;
+                await _repo.UpdateVideoAsync(video);
+            }
+            else
+            {
+                await _repo.DeleteVideosAsync(new[] { video.Id });
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "放弃当前视频：更新视频记录失败");
+            SetStatus("放弃失败：" + ex.Message, StatusTone.Error);
+            return;
+        }
+
+        // 4) 在线视频：释放缓存引用（移出下载队列；缓存清理服务只清理不再被任何任务 / 视频引用的文件）
+        if (video.IsOnline && !string.IsNullOrWhiteSpace(video.OnlineTaskId))
+            await _owner.ReleaseOnlineTaskAsync(video.OnlineTaskId!);
+
+        // 5) 从当前会话列表移除
+        _current = null;
+        _currentRow = null;
+        _clips = new List<ClipItem>();
+        Clips.Clear();
+        WaveformImage = null;
+        _videos.RemoveAll(v => v.Id == video.Id);
+        RebuildVideoRows();
+        ApplyMarks(null, null);
+        DurationMs = 0;
+        SetCurrentTime(0);
+        IsPlaying = false;
+        RaiseCurrentVideoProps();
+        RaiseClipProps();
+        await RefreshTaskStatsAsync();
+
+        string doneText = $"已放弃「{video.FileName}」" + (exportedNow.Count > 0 ? $"（保留 {exportedNow.Count} 个已导出片段）" : "");
+        Log.Information("[Cut] {Text}", doneText);
+        ShowToastNow(doneText, false);
+        SetStatus(doneText + " · 正在切换到下一个视频…", StatusTone.Info);
+        await AdvanceAfterAbandonAsync();
+    }
+
+    /// <summary>放弃后：优先加载列表里下一个待处理 / 处理中的视频；在线会话尝试取队列下一个；都没有则返回首页。</summary>
+    private async Task AdvanceAfterAbandonAsync()
+    {
+        var next = Videos.FirstOrDefault(r => r.Video.Status is VideoStatus.Pending or VideoStatus.InProgress)
+                   ?? Videos.FirstOrDefault();
+        if (next is not null)
+        {
+            await OpenVideoAsync(next, resumePosition: true);
+            return;
+        }
+        if (NextVideoProvider is not null)
+        {
+            await AdvanceToNextAsync();
+            if (_current is not null) return;
+        }
+        _owner.NavigateHome();
+    }
 }

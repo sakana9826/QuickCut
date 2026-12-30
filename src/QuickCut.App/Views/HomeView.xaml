@@ -6,235 +6,300 @@
              mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="820"
              Background="{DynamicResource WindowBgBrush}"
              FontFamily="Microsoft YaHei UI, Segoe UI">
+    <UserControl.Resources>
+        <Style x:Key="StatButtonStyle" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="18,12" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" CornerRadius="12" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="StatAllStyle" TargetType="Button" BasedOn="{StaticResource StatButtonStyle}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsFilterAll}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="StatActiveStyle" TargetType="Button" BasedOn="{StaticResource StatButtonStyle}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsFilterActive}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource InfoSoftBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource InfoBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="StatContinueStyle" TargetType="Button" BasedOn="{StaticResource StatButtonStyle}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsFilterContinue}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource WarningSoftBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="StatCompletedStyle" TargetType="Button" BasedOn="{StaticResource StatButtonStyle}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsFilterCompleted}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource SuccessSoftBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-        <Grid MaxWidth="1140" Margin="44,30,44,34" HorizontalAlignment="Center">
+        <Grid MaxWidth="1180" Margin="36,24,36,32" HorizontalAlignment="Stretch">
             <StackPanel>
 
-                <!-- Hero -->
-                <StackPanel Margin="0,0,0,20">
-                    <Border HorizontalAlignment="Left" Style="{StaticResource PillBorderStyle}" Background="{DynamicResource AccentSoftBrush}"
-                            BorderBrush="{DynamicResource AccentBorderBrush}" Padding="11,4" Margin="0,0,0,14">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE8C6;" FontFamily="Segoe MDL2 Assets" FontSize="11" Foreground="{DynamicResource AccentHoverBrush}" VerticalAlignment="Center" />
-                            <TextBlock Text="轻量视频粗剪 · 只专注于标记与导出" FontSize="12" Foreground="{DynamicResource AccentHoverBrush}" Margin="7,0,0,0" />
-                        </StackPanel>
-                    </Border>
-                    <TextBlock Text="QuickCut" FontSize="46" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                    <TextBlock Margin="2,8,0,0" FontSize="15" TextWrapping="Wrap" MaxWidth="760" HorizontalAlignment="Left"
-                               Foreground="{DynamicResource TextSecondaryBrush}"
-                               Text="你只需要看视频、按快捷键、选标签——自动命名、流复制切片、批量导出、自动切到下一个视频，剩下的全部交给软件。" />
-                </StackPanel>
-
-                <!-- 两个入口：本地视频粗剪 / 在线视频粗剪 -->
+                <!-- 标题行：我的处理任务 + 新建入口 -->
                 <Grid Margin="0,0,0,16">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="16" />
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0" Style="{StaticResource CardBorderStyle}" Padding="22,18">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <Border Width="46" Height="46" CornerRadius="12" Background="{DynamicResource AccentSoftBrush}"
-                                    BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
-                                <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="19" Foreground="{DynamicResource AccentHoverBrush}"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
-                            <StackPanel Grid.Column="1" Margin="14,0,12,0" VerticalAlignment="Center">
-                                <TextBlock Text="本地视频粗剪" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBlock Text="读取本地文件夹里的视频，打点、标签、命名与导出全部在本机完成，断网也能用。"
-                                           FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ScopeTitle}" FontSize="28" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="{Binding ScopeSubtitle}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="1,6,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource PrimaryButtonStyle}" Height="42" Padding="18,0" Command="{Binding NewLocalTaskCommand}"
+                                ToolTip="选择本地输入文件夹（放原视频）与输出文件夹，创建新的本地处理任务">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
+                                <TextBlock Text="新建本地任务" Margin="8,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
-                            <Button Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}" Height="42" Padding="18,0" VerticalAlignment="Center"
-                                    Command="{Binding LocalEntryCommand}" ToolTip="选择本地输入/输出文件夹并开始粗剪">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
-                                    <TextBlock Text="本地视频粗剪" Margin="8,0,0,0" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-                        </Grid>
-                    </Border>
-
-                    <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}" Padding="22,18">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <Border Width="46" Height="46" CornerRadius="12" Background="{DynamicResource InfoSoftBrush}"
-                                    BorderBrush="{DynamicResource InfoBrush}" BorderThickness="1" VerticalAlignment="Center">
-                                <TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="19" Foreground="{DynamicResource InfoBrush}"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
-                            <StackPanel Grid.Column="1" Margin="14,0,12,0" VerticalAlignment="Center">
-                                <TextBlock Text="在线视频粗剪" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBlock Text="粘贴 YouTube / Bilibili / 小红书 / 抖音 / TikTok 链接，解析下载后进入同一套粗剪流程。"
-                                           FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        </Button>
+                        <Button Style="{StaticResource SecondaryButtonStyle}" Height="42" Padding="18,0" Margin="10,0,0,0" Command="{Binding OnlineEntryCommand}"
+                                ToolTip="打开在线视频页，粘贴链接后选择视频 / 仅音频模式解析并加入任务">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
+                                <TextBlock Text="添加在线视频" Margin="8,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
-                            <Button Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}" Height="42" Padding="18,0" VerticalAlignment="Center"
-                                    Command="{Binding OnlineEntryCommand}" ToolTip="打开在线视频解析与下载页面">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
-                                    <TextBlock Text="在线视频粗剪" Margin="8,0,0,0" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-                        </Grid>
-                    </Border>
+                        </Button>
+                    </StackPanel>
                 </Grid>
 
                 <!-- 中断恢复提示 -->
                 <Border Visibility="{Binding HasRecoveryNotice, Converter={StaticResource BoolToVis}}"
                         Background="{DynamicResource WarningSoftBrush}" BorderBrush="{DynamicResource WarningBrush}" BorderThickness="1"
-                        CornerRadius="12" Padding="16,12" Margin="0,0,0,16">
+                        CornerRadius="12" Padding="16,11" Margin="0,0,0,14">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE7BA;" FontFamily="Segoe MDL2 Assets" FontSize="15" Foreground="{DynamicResource WarningBrush}" VerticalAlignment="Top" Margin="0,2,10,0" />
-                        <TextBlock Text="{Binding RecoveryNotice}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="13" TextWrapping="Wrap" MaxWidth="980" />
+                        <TextBlock Text="{Binding RecoveryNotice}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="13" TextWrapping="Wrap" MaxWidth="960" />
                     </StackPanel>
                 </Border>
 
-                <!-- 文件夹设置卡片 -->
-                <Border Style="{StaticResource CardBorderStyle}" Padding="26,22">
-                    <StackPanel>
-                        <TextBlock Text="01 · 选择文件夹" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,14" />
+                <!-- 错误提示 -->
+                <Border Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" Background="{DynamicResource DangerSoftBrush}"
+                        BorderBrush="{DynamicResource DangerBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="14,10" Margin="0,0,0,14">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE783;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource DangerBrush}" FontSize="12.5" Margin="8,0,0,0" TextWrapping="Wrap" MaxWidth="940" />
+                    </StackPanel>
+                </Border>
 
-                        <Grid Margin="0,0,0,14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="150" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="输入文件夹" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBlock Text="放原视频（保留不动）" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0" />
+                <!-- 统计筛选（全部 / 处理中 / 待继续 / 已完成）+ 排序 -->
+                <Grid Margin="0,0,0,16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <UniformGrid Grid.Column="0" Rows="1" HorizontalAlignment="Left" Width="720">
+                        <Button Style="{StaticResource StatAllStyle}" Margin="0,0,10,0" Command="{Binding SetFilterCommand}" CommandParameter="all"
+                                ToolTip="显示全部任务">
+                            <StackPanel>
+                                <TextBlock Text="{Binding TotalCount}" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="全部" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" />
                             </StackPanel>
-                            <TextBox Grid.Column="1" Text="{Binding InputDirectory, UpdateSourceTrigger=PropertyChanged}" Height="42"
-                                     ToolTip="支持 MP4 / MOV / MKV / AVI；原视频永远不会被修改" VerticalContentAlignment="Center" />
-                            <Button Grid.Column="2" Content="选择文件夹" Style="{StaticResource SecondaryButtonStyle}" Height="42" Margin="10,0,0,0"
-                                    Command="{Binding BrowseInputCommand}" />
-                        </Grid>
-
-                        <Grid Margin="0,0,0,16">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="150" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="输出文件夹" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBlock Text="导出片段统一放这里" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0" />
+                        </Button>
+                        <Button Style="{StaticResource StatActiveStyle}" Margin="0,0,10,0" Command="{Binding SetFilterCommand}" CommandParameter="active"
+                                ToolTip="只看正在下载 / 正在粗剪 / 正在导出的任务">
+                            <StackPanel>
+                                <TextBlock Text="{Binding InProgressCount}" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource InfoBrush}" />
+                                <TextBlock Text="处理中" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" />
                             </StackPanel>
-                            <TextBox Grid.Column="1" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}" Height="42"
-                                     ToolTip="所有片段统一放在这个文件夹，不按视频建子文件夹；已有文件绝不会被覆盖" />
-                            <Button Grid.Column="2" Content="选择文件夹" Style="{StaticResource SecondaryButtonStyle}" Height="42" Margin="10,0,0,0"
-                                    Command="{Binding BrowseOutputCommand}" />
-                        </Grid>
-
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <CheckBox Content="递归扫描子文件夹内的视频" IsChecked="{Binding Recursive}" />
-                            <TextBlock Grid.Column="1" Text="{Binding StartHint}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                        </Grid>
-
-                        <!-- 错误提示 -->
-                        <Border Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" Background="{DynamicResource DangerSoftBrush}"
-                                BorderBrush="{DynamicResource DangerBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="0,14,0,0">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE783;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" />
-                                <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource DangerBrush}" FontSize="12.5" Margin="8,0,0,0" TextWrapping="Wrap" MaxWidth="880" />
+                        </Button>
+                        <Button Style="{StaticResource StatContinueStyle}" Margin="0,0,10,0" Command="{Binding SetFilterCommand}" CommandParameter="continue"
+                                ToolTip="等待处理 / 已暂停 / 等待导出 / 导出失败，可继续处理的任务">
+                            <StackPanel>
+                                <TextBlock Text="{Binding ContinueCount}" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource WarningBrush}" />
+                                <TextBlock Text="待继续" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" />
                             </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource StatCompletedStyle}" Command="{Binding SetFilterCommand}" CommandParameter="completed"
+                                ToolTip="只看已完成的任务">
+                            <StackPanel>
+                                <TextBlock Text="{Binding CompletedCount}" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" />
+                                <TextBlock Text="已完成" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                    </UniformGrid>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="排序" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <ComboBox Width="132" Height="34" ItemsSource="{Binding SortOptions}" SelectedIndex="{Binding SelectedSortIndex, Mode=TwoWay}"
+                                  ToolTip="默认按最近操作时间倒序；可切换创建时间 / 处理中优先 / 已完成优先" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- 统一纵向任务列表 -->
+                <ItemsControl ItemsSource="{Binding Tasks}" Visibility="{Binding HasTasks, Converter={StaticResource BoolToVis}}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{StaticResource CardBorderStyle}" Padding="16,14" Margin="0,0,0,12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- 封面 / 类型图标 -->
+                                    <Border Grid.Column="0" Width="128" Height="76" CornerRadius="10" Background="{DynamicResource VideoBgBrush}"
+                                            ClipToBounds="True" VerticalAlignment="Top">
+                                        <Grid>
+                                            <Image Source="{Binding Cover}" Stretch="UniformToFill"
+                                                   Visibility="{Binding HasCover, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock Text="{Binding CoverGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="26"
+                                                       Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                       Visibility="{Binding HasCover, Converter={StaticResource InverseBoolToVis}}" />
+                                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6" CornerRadius="6"
+                                                    Background="#B0000000" Padding="6,2"
+                                                    Visibility="{Binding IsOnlineAudio, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="仅音频" FontSize="10" Foreground="White" />
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- 任务信息 -->
+                                    <StackPanel Grid.Column="1" Margin="14,0,14,0">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Title}" FontSize="15.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" VerticalAlignment="Center" />
+                                            <Border Grid.Column="1" Style="{StaticResource PillBorderStyle}" Padding="9,3" Margin="10,0,0,0"
+                                                    Background="{Binding StatusSoftBrush}" BorderBrush="{Binding StatusBrush}">
+                                                <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding StatusBrush}" />
+                                            </Border>
+                                        </Grid>
+
+                                        <TextBlock Text="{Binding Subtitle}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,5,0,0"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Subtitle}" />
+
+                                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                            <Border Style="{StaticResource PillBorderStyle}" Padding="8,2">
+                                                <TextBlock Text="{Binding TypeBadgeText}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </Border>
+                                            <TextBlock Text="{Binding CurrentItemText}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="320"
+                                                       Visibility="{Binding HasCurrentItem, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock Text="{Binding DownloadText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       Margin="10,0,0,0" VerticalAlignment="Center"
+                                                       Visibility="{Binding ShowOnlineDetail, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock Text="{Binding CutText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       Margin="10,0,0,0" VerticalAlignment="Center"
+                                                       Visibility="{Binding ShowOnlineDetail, Converter={StaticResource BoolToVis}}" />
+                                        </StackPanel>
+
+                                        <!-- 进度 -->
+                                        <Grid Margin="0,10,0,0" Visibility="{Binding ShowProgress, Converter={StaticResource BoolToVis}}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <ProgressBar Value="{Binding ProgressPercent, Mode=OneWay}" Maximum="100" Height="7" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Text="{Binding ProgressText}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       Margin="10,0,0,0" VerticalAlignment="Center" />
+                                        </Grid>
+
+                                        <!-- 元信息 -->
+                                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                            <TextBlock Text="{Binding ClipText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                            <TextBlock Text=" · " FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                            <TextBlock Text="{Binding LastAccessedText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                            <TextBlock Text=" · " FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                            <TextBlock Text="{Binding CreatedText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                        </StackPanel>
+
+                                        <TextBlock Text="{Binding ErrorMessage}" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" Margin="0,6,0,0"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding ErrorMessage}"
+                                                   Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
+
+                                    <!-- 操作按钮 -->
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" MinWidth="112">
+                                        <Button Style="{StaticResource PrimaryButtonStyle}" Height="36" Padding="14,0" FontSize="12.5"
+                                                Command="{Binding DataContext.ContinueTaskCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}" ToolTip="恢复该任务的视频列表、播放位置、未导出片段与标签（在线任务恢复下载文件与模式）">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding ActionText}" Margin="7,0,0,0" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="11.5" Margin="0,6,0,0"
+                                                Foreground="{DynamicResource DangerBrush}"
+                                                Command="{Binding DataContext.AbandonTaskCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}" ToolTip="放弃该任务：移除未导出的片段与未完成视频；保留原始文件与已导出片段"
+                                                Visibility="{Binding CanAbandon, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="放弃任务" />
+                                        </Button>
+                                        <Button Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="11.5" Margin="0,6,0,0"
+                                                Command="{Binding DataContext.DeleteTaskCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}" ToolTip="只删除任务与片段记录，不删除原始视频、已导出文件或缓存文件"
+                                                Visibility="{Binding CanDelete, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="{Binding DeleteText}" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- 空状态 -->
+                <Border Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}" Style="{StaticResource CardBorderStyle}"
+                        Padding="28,30" Margin="0,4,0,0">
+                    <StackPanel HorizontalAlignment="Center">
+                        <Border Width="54" Height="54" CornerRadius="14" Background="{DynamicResource AccentSoftBrush}"
+                                BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1" HorizontalAlignment="Center">
+                            <TextBlock Text="&#xE81C;" FontFamily="Segoe MDL2 Assets" FontSize="22" Foreground="{DynamicResource AccentHoverBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
+                        <TextBlock Text="还没有处理任务" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                                   HorizontalAlignment="Center" Margin="0,14,0,0" />
+                        <TextBlock Text="{Binding EmptyText}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}"
+                                   HorizontalAlignment="Center" Margin="0,6,0,0" TextWrapping="Wrap" MaxWidth="560" TextAlignment="Center" />
                     </StackPanel>
                 </Border>
 
-                <!-- 统计 + 上次进度 -->
-                <Grid Margin="0,16,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="170" />
-                        <ColumnDefinition Width="170" />
-                        <ColumnDefinition Width="170" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0" Style="{StaticResource CardBorderStyle}" Padding="20,16" Margin="0,0,12,0">
-                        <StackPanel>
-                            <TextBlock Text="{Binding PendingCount}" FontSize="34" FontWeight="Bold" Foreground="{DynamicResource WarningBrush}" />
-                            <TextBlock Text="待处理" Style="{StaticResource SectionLabelStyle}" Margin="0,4,0,0" />
-                        </StackPanel>
-                    </Border>
-                    <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="20,16" Margin="0,0,12,0">
-                        <StackPanel>
-                            <TextBlock Text="{Binding ProcessedCount}" FontSize="34" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" />
-                            <TextBlock Text="已处理" Style="{StaticResource SectionLabelStyle}" Margin="0,4,0,0" />
-                        </StackPanel>
-                    </Border>
-                    <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}" Padding="20,16" Margin="0,0,12,0">
-                        <StackPanel>
-                            <TextBlock Text="{Binding ClipCount}" FontSize="34" FontWeight="Bold" Foreground="{DynamicResource AccentHoverBrush}" />
-                            <TextBlock Text="已确认片段" Style="{StaticResource SectionLabelStyle}" Margin="0,4,0,0" />
-                        </StackPanel>
-                    </Border>
-                    <Border Grid.Column="3" Style="{StaticResource CardBorderStyle}" Padding="20,16">
-                        <StackPanel VerticalAlignment="Center">
-                            <Grid Margin="0,0,0,8">
-                                <TextBlock Text="上次处理进度" Style="{StaticResource SectionLabelStyle}" />
-                                <TextBlock Text="{Binding InProgressText}" Style="{StaticResource SectionLabelStyle}" HorizontalAlignment="Right"
-                                           Foreground="{DynamicResource TextMutedBrush}" FontWeight="Normal" />
-                            </Grid>
-                            <ProgressBar Value="{Binding ProgressPercent, Mode=OneWay}" Maximum="100" Height="8" />
-                            <TextBlock Text="{Binding LastProgressText}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,10,0,0"
-                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding LastProgressText}" />
-                        </StackPanel>
-                    </Border>
-                </Grid>
-
-                <!-- 操作区 -->
-                <Grid Margin="0,18,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Button Style="{StaticResource PrimaryButtonStyle}" Height="52" Padding="30,0" FontSize="15.5"
-                            Command="{Binding StartCommand}" IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
-                            ToolTip="扫描视频并进入粗剪工作台（自动从上次停下的位置继续）">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding StartButtonText}" Margin="10,0,0,0" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                    <TextBlock Grid.Column="1" VerticalAlignment="Center" Margin="16,0,0,0" FontSize="12.5"
-                               Foreground="{DynamicResource TextMutedBrush}" Text="{Binding ClipSummaryText}" />
-                    <StackPanel Grid.Column="2" Orientation="Horizontal">
-                        <Button Style="{StaticResource GhostButtonStyle}" Height="40" Command="{Binding OpenTagManagerCommand}" ToolTip="管理标签与常用标签预设">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE8EC;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
-                                <TextBlock Text="标签管理" Margin="8,0,0,0" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource GhostButtonStyle}" Height="40" Command="{Binding OpenSettingsCommand}" ToolTip="默认目录、播放速度、主题、FFmpeg 路径">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
-                                <TextBlock Text="设置" Margin="8,0,0,0" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
-                </Grid>
-
-                <!-- FFmpeg 状态 -->
-                <Border Margin="0,18,0,0" Style="{StaticResource CardBorderStyle}" Padding="16,12">
+                <!-- 底部：FFmpeg 状态 -->
+                <Border Margin="0,6,0,0" Style="{StaticResource CardBorderStyle}" Padding="16,11">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Ellipse Width="9" Height="9" VerticalAlignment="Center">
@@ -249,17 +314,17 @@
                                 </Style>
                             </Ellipse.Style>
                         </Ellipse>
-                        <StackPanel Grid.Column="1" Margin="10,0,12,0" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding FfmpegText}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"
-                                       ToolTip="{Binding FfmpegText}" />
-                        </StackPanel>
-                        <Button Grid.Column="2" Content="重新检测" Style="{StaticResource GhostButtonStyle}" Height="32" Padding="10,0" FontSize="12"
-                                Command="{Binding RefreshFfmpegCommand}" />
+                        <TextBlock Grid.Column="1" Text="{Binding FfmpegText}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Margin="10,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding FfmpegText}" />
+                        <Button Grid.Column="2" Content="刷新列表" Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="12"
+                                Command="{Binding RefreshCommand}" ToolTip="重新读取任务列表与状态" />
+                        <Button Grid.Column="3" Content="重新检测" Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="12"
+                                Margin="6,0,0,0" Command="{Binding RefreshFfmpegCommand}" />
                     </Grid>
                 </Border>
 
-                <TextBlock Margin="2,14,0,0" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                           Text="提示：导出的片段默认使用 FFmpeg Stream Copy（不重新编码，保持原画质/编码/帧率）；起止点会向外对齐到最近的关键帧，确认片段时会如实显示实际导出范围。" />
+                <TextBlock Margin="2,12,0,0" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                           Text="提示：任务按最近操作时间倒序排列；继续处理会恢复本地任务的视频列表 / 播放位置 / 未导出片段，在线任务恢复下载文件 / 模式 / 标签 / 待导出片段，不重新下载已完整存在的缓存，也不覆盖已成功导出的文件。" />
             </StackPanel>
         </Grid>
     </ScrollViewer>

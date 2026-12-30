@@ -32,6 +32,22 @@ public partial class CutView : UserControl
 
     private CutViewModel? Vm => DataContext as CutViewModel;
 
+    /// <summary>点击音频波形：按点击位置在波形宽度中的比例定位到对应时间。</summary>
+    private void Waveform_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        var vm = Vm;
+        if (vm is null || vm.DurationMs <= 0) return;
+        if (sender is FrameworkElement fe && fe.ActualWidth > 0)
+        {
+            double x = e.GetPosition(fe).X;
+            double fraction = Math.Clamp(x / fe.ActualWidth, 0, 1);
+            long ms = (long)Math.Round(fraction * vm.DurationMs);
+            vm.RequestSeek(ms);
+            vm.ShowSeekStatus(ms);
+        }
+        e.Handled = true;
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         AttachViewModel();

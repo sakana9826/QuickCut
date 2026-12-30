@@ -29,6 +29,13 @@ public sealed class CookieBrowserOption
     public override string ToString() => Label;
 }
 
+public sealed class AudioFormatOption
+{
+    public string Id { get; init; } = "";
+    public string Label { get; init; } = "";
+    public override string ToString() => Label;
+}
+
 /// <summary>设置窗口（第一阶段）：默认目录、递归、默认标签预设、默认速度、自动保存、主题、FFmpeg 路径与检测。</summary>
 public sealed class SettingsViewModel : ObservableObject
 {
@@ -43,6 +50,7 @@ public sealed class SettingsViewModel : ObservableObject
     public ObservableCollection<SpeedOption> SpeedOptions { get; } = new();
     public ObservableCollection<ThemeOption> ThemeOptions { get; } = new();
     public ObservableCollection<CookieBrowserOption> CookieBrowserOptions { get; } = new();
+    public ObservableCollection<AudioFormatOption> AudioFormatOptions { get; } = new();
 
     public string InputDirectory { get; set; } = "";
     public string OutputDirectory { get; set; } = "";
@@ -51,6 +59,7 @@ public sealed class SettingsViewModel : ObservableObject
     public int SelectedPresetIndex { get; set; }
     public int SelectedSpeedIndex { get; set; }
     public int SelectedThemeIndex { get; set; }
+    public int SelectedAudioFormatIndex { get; set; }
     public string FfmpegPath { get; set; } = "";
     public string FfprobePath { get; set; } = "";
 
@@ -144,6 +153,10 @@ public sealed class SettingsViewModel : ObservableObject
         foreach (var (id, title) in CookieBrowsers.All)
             CookieBrowserOptions.Add(new CookieBrowserOption { Id = id, Label = title });
         SelectedCookieBrowserIndex = Math.Max(0, CookieBrowserOptions.ToList().FindIndex(o => o.Id == CookieBrowsers.Normalize(current.CookieBrowser)));
+
+        foreach (var (id, title) in AudioFormats.All)
+            AudioFormatOptions.Add(new AudioFormatOption { Id = id, Label = title });
+        SelectedAudioFormatIndex = Math.Max(0, AudioFormatOptions.ToList().FindIndex(o => o.Id == AudioFormats.Normalize(current.AudioFormat)));
 
         BrowseInputCommand = new RelayCommand(BrowseInput);
         BrowseOutputCommand = new RelayCommand(BrowseOutput);
@@ -286,6 +299,7 @@ public sealed class SettingsViewModel : ObservableObject
         s.DefaultTagPresetId = SelectedPresetIndex > 0 && SelectedPresetIndex < PresetOptions.Count ? PresetOptions[SelectedPresetIndex].PresetId : null;
         s.DefaultPlaybackSpeed = SelectedSpeedIndex >= 0 && SelectedSpeedIndex < SpeedOptions.Count ? SpeedOptions[SelectedSpeedIndex].Value : 1.0;
         s.Theme = SelectedThemeIndex >= 0 && SelectedThemeIndex < ThemeOptions.Count ? ThemeOptions[SelectedThemeIndex].Id : ThemeNames.Dark;
+        s.AudioFormat = SelectedAudioFormatIndex >= 0 && SelectedAudioFormatIndex < AudioFormatOptions.Count ? AudioFormatOptions[SelectedAudioFormatIndex].Id : AudioFormats.Original;
 
         s.OnlineOutputDirectory = (OnlineOutputDirectory ?? "").Trim();
         s.CookieBrowser = SelectedCookieBrowserIndex >= 0 && SelectedCookieBrowserIndex < CookieBrowserOptions.Count ? CookieBrowserOptions[SelectedCookieBrowserIndex].Id : "";

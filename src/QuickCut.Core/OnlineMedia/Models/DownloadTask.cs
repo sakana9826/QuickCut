@@ -1,3 +1,5 @@
+using QuickCut.Core.Models;
+
 namespace QuickCut.Core.OnlineMedia.Models;
 
 /// <summary>一条在线视频下载任务（同时充当下载队列项与下载缓存记录，持久化到 SQLite）。</summary>
@@ -51,6 +53,11 @@ public sealed class DownloadTask
     /// <summary>可用清晰度列表（JSON 持久化）。</summary>
     public List<MediaFormat> Formats { get; set; } = new();
 
+    /// <summary>媒体模式：视频（含音频）或仅音频。</summary>
+    public MediaMode MediaMode { get; set; } = MediaMode.Video;
+    /// <summary>仅音频模式的输出格式：original（原始最佳音频，默认）/ mp3 / m4a / wav。</summary>
+    public string AudioFormat { get; set; } = AudioFormats.Original;
+
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
     public DateTimeOffset? StartedAt { get; set; }
@@ -59,6 +66,7 @@ public sealed class DownloadTask
     public string PlatformLabel => Platform.ToDisplayName();
     public bool IsCompleted => Status == DownloadStatus.Completed;
     public bool IsDownloading => Status == DownloadStatus.Downloading;
+    public bool IsAudioMode => MediaMode == MediaMode.Audio;
 
     public DownloadTask Clone()
     {
@@ -77,6 +85,7 @@ public sealed class DownloadTask
                 Extension = f.Extension, VideoCodec = f.VideoCodec, AudioCodec = f.AudioCodec,
                 EstimatedSizeBytes = f.EstimatedSizeBytes, IsBest = f.IsBest
             }).ToList(),
+            MediaMode = MediaMode, AudioFormat = AudioFormat,
             CreatedAt = CreatedAt, UpdatedAt = UpdatedAt, StartedAt = StartedAt, CompletedAt = CompletedAt
         };
     }
@@ -98,6 +107,10 @@ public sealed class DownloadRequest
     public string Url { get; init; } = "";
     public string FormatSelector { get; init; } = "best";
     public string OutputDirectory { get; init; } = "";
+    /// <summary>媒体模式：视频（默认）或仅音频。</summary>
+    public MediaMode MediaMode { get; init; } = MediaMode.Video;
+    /// <summary>仅音频模式的输出格式（original / mp3 / m4a / wav）。</summary>
+    public string AudioFormat { get; init; } = AudioFormats.Original;
 }
 
 public sealed class DownloadProgress

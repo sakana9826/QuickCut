@@ -74,22 +74,20 @@ public sealed class FfprobeMediaAnalyzer : IMediaAnalyzer
                 }
             }
 
-            if (video is null)
-                throw new MediaProbeException("文件中没有可用的视频流。");
+            if (video is null && audio is null)
+                throw new MediaProbeException("文件中没有可用的视频流或音频流。");
 
-            var v = video.Value;
+            // 纯音频文件（仅音频模式下载的音频、或没有视频流的音频文件）：允许通过探测，HasVideo = false，
+            // 后续粗剪走音频播放器 / 波形 / 音频流复制导出，不会把它当成视频交给视频播放器。
+            bool hasVideo = video is not null;
             double durationSec = GetDouble(root.TryGetProperty("format", out var fmt) ? fmt : default, "duration");
-            if (durationSec <= 0) durationSec = GetDouble(v, "duration");
+            if (durationSec <= 0 && video is not null) durationSec = GetDouble(video.Value, "duration");
             if (durationSec <= 0 && audio is not null) durationSec = GetDouble(audio.Value, "duration");
             if (durationSec <= 0)
-                throw new MediaProbeException("无法确定视频时长（时长必须大于 0）。");
+                throw new MediaProbeException("无法确定媒体时长（时长必须大于 0）。");
 
-            double avgFps = ParseRate(GetString(v, "avg_frame_rate"));
-            double rFps = ParseRate(GetString(v, "r_frame_rate"));
-            double nominal = rFps > 0 ? rFps : avgFps;
-            double avg = avgFps > 0 ? avgFps : nominal;
-            bool vfr = avg > 0 && rFps > 0 && Math.Abs(rFps - avg) / Math.Max(avg, rFps) > 0.02;
-
+            double nominal = 0, avg = 0;
+            bool vfr = false;
             long size = 0;
             if (root.TryGetProperty("format", out var formatEl))
             {
@@ -98,23 +96,47 @@ public sealed class FfprobeMediaAnalyzer : IMediaAnalyzer
             }
             if (size <= 0) size = new FileInfo(filePath).Length;
 
-            return new MediaInfo
+            var info = new MediaInfo
             {
                 FilePath = filePath,
                 DurationMs = (long)Math.Round(durationSec * 1000.0),
-                VideoCodec = GetString(v, "codec_name"),
+                VideoCodec = hasVideo ? GetString(video!.Value, "codec_name") : "",
                 AudioCodec = audio is null ? null : GetString(audio.Value, "codec_name"),
-                Width = GetInt(v, "width"),
-                Height = GetInt(v, "height"),
-                AvgFps = Math.Round(avg, 3),
-                NominalFps = Math.Round(nominal, 3),
-                IsVfr = vfr,
+                Width = hasVideo ? GetInt(video!.Value, "width") : 0,
+                Height = hasVideo ? GetInt(video!.Value, "height") : 0,
+                AvgFps = 0,
+                NominalFps = 0,
+                IsVfr = false,
                 FormatName = root.TryGetProperty("format", out var f) ? GetString(f, "format_name") : "",
                 FileSizeBytes = size,
-                PixelFormat = GetString(v, "pix_fmt"),
-                VideoProfile = GetString(v, "profile"),
-                AudioStreams = audioStreams
+                PixelFormat = hasVideo ? GetString(video!.Value, "pix_fmt") : null,
+                VideoProfile = hasVideo ? GetString(video!.Value, "profile") : null,
+                AudioStreams = audioStreams,
+                HasVideo = hasVideo
             };
+
+            if (audio is not null)
+            {
+                var a = audio.Value;
+                long.TryParse(GetString(a, "bit_rate"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var bitrate);
+                info.AudioBitRateBps = bitrate;
+                info.AudioSampleRate = GetInt(a, "sample_rate");
+                info.AudioChannels = GetInt(a, "channels");
+            }
+
+            if (hasVideo)
+            {
+                var v = video!.Value;
+                double avgFpsRate = ParseRate(GetString(v, "avg_frame_rate"));
+                double rFps = ParseRate(GetString(v, "r_frame_rate"));
+                nominal = rFps > 0 ? rFps : avgFpsRate;
+                avg = avgFpsRate > 0 ? avgFpsRate : nominal;
+                vfr = avg > 0 && rFps > 0 && Math.Abs(rFps - avg) / Math.Max(avg, rFps) > 0.02;
+                info.AvgFps = Math.Round(avg, 3);
+                info.NominalFps = Math.Round(nominal, 3);
+                info.IsVfr = vfr;
+            }
+            return info;
         }
         catch (MediaProbeException)
         {
@@ -130,6 +152,9 @@ public sealed class FfprobeMediaAnalyzer : IMediaAnalyzer
     {
         var info = await ProbeAsync(filePath, ct);
         var analysis = new MediaAnalysis { Info = info };
+
+        // 纯音频素材没有视频帧 / 关键帧：直接返回空帧表（音频粗剪按时间范围截取，不做关键帧对齐）
+        if (!info.HasVideo) return analysis;
 
         var ffprobe = _tools.FfprobePath;
         if (IsExplicitPath(ffprobe) && !File.Exists(ffprobe)) return analysis;

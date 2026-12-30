@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using Microsoft.Extensions.DependencyInjection;
@@ -82,8 +82,15 @@ public partial class App : Application
                 sp.GetRequiredService<IMediaAnalyzer>(),
                 sp.GetRequiredService<ILogger>()));
 
+            services.AddSingleton<IWaveformService>(sp => new FfmpegWaveformService(
+                sp.GetRequiredService<IFfmpegTools>(),
+                sp.GetRequiredService<AppPaths>(),
+                sp.GetRequiredService<ILogger>()));
+
             services.AddSingleton<VideoScanner>();
             services.AddSingleton<ProjectSyncService>();
+            services.AddSingleton<LocalTaskService>();
+            services.AddSingleton<TaskBoardService>();
             services.AddSingleton<IVlcPlaybackService, VlcPlaybackService>();
             services.AddSingleton<IDialogService, DialogService>();
             services.AddSingleton<MainViewModel>();

@@ -143,9 +143,27 @@ public sealed class QuickCutRepository : IQuickCutRepository
             updated_at TEXT NOT NULL,
             source TEXT NOT NULL DEFAULT 'local',
             online_task_id TEXT NULL,
-            platform TEXT NULL
+            platform TEXT NULL,
+            task_id TEXT NULL
         );
         CREATE UNIQUE INDEX IF NOT EXISTS ux_videos_file_path ON videos(file_path COLLATE NOCASE);
+
+        CREATE TABLE IF NOT EXISTS tasks (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            task_type TEXT NOT NULL DEFAULT 'local_folder',
+            media_type TEXT NOT NULL DEFAULT 'video',
+            source TEXT NOT NULL DEFAULT '',
+            output_dir TEXT NOT NULL DEFAULT '',
+            recursive INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'waiting',
+            progress REAL NOT NULL DEFAULT 0,
+            current_item_id TEXT NULL,
+            last_error TEXT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            last_accessed_at TEXT NOT NULL
+        );
 
         CREATE TABLE IF NOT EXISTS project (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -221,13 +239,20 @@ public sealed class QuickCutRepository : IQuickCutRepository
                  {
                      ("source", "ALTER TABLE videos ADD COLUMN source TEXT NOT NULL DEFAULT 'local'"),
                      ("online_task_id", "ALTER TABLE videos ADD COLUMN online_task_id TEXT NULL"),
-                     ("platform", "ALTER TABLE videos ADD COLUMN platform TEXT NULL")
+                     ("platform", "ALTER TABLE videos ADD COLUMN platform TEXT NULL"),
+                     ("task_id", "ALTER TABLE videos ADD COLUMN task_id TEXT NULL")
                  })
         {
             if (existing.Contains(name)) continue;
             await using var alter = conn.CreateCommand();
             alter.CommandText = ddl;
             await alter.ExecuteNonQueryAsync(ct);
+        }
+        // 依赖 task_id 列的索引必须在补列之后创建（旧库升级路径）
+        await using (var idx = conn.CreateCommand())
+        {
+            idx.CommandText = "CREATE INDEX IF NOT EXISTS idx_videos_task ON videos(task_id, sort_index)";
+            await idx.ExecuteNonQueryAsync(ct);
         }
     }
 
@@ -283,8 +308,9 @@ public sealed class QuickCutRepository : IQuickCutRepository
         await using (var del = conn.CreateCommand())
         {
             del.Transaction = tx;
-            // 切换本地项目时只清理「本地文件夹」来源的视频与片段；在线视频任务及其片段不受影响
-            del.CommandText = "DELETE FROM clips WHERE video_id IN (SELECT id FROM videos WHERE source = 'local'); DELETE FROM videos WHERE source = 'local';";
+            // 切换本地项目时只清理「旧版单一本地项目」的视频与片段（task_id 为空）；
+            // 在线视频任务、以及新版多任务列表里的本地文件夹任务及其片段不受影响
+            del.CommandText = "DELETE FROM clips WHERE video_id IN (SELECT id FROM videos WHERE source = 'local' AND task_id IS NULL); DELETE FROM videos WHERE source = 'local' AND task_id IS NULL;";
             await del.ExecuteNonQueryAsync(ct);
         }
         await using (var upd = conn.CreateCommand())
@@ -322,7 +348,7 @@ public sealed class QuickCutRepository : IQuickCutRepository
         SELECT id, file_path, file_name, base_name, extension, sort_index, duration_ms, video_codec, audio_codec,
                width, height, avg_fps, nominal_fps, is_vfr, file_size_bytes, status, playback_position_ms,
                in_point_ms, out_point_ms, next_clip_number, error_message, updated_at,
-               source, online_task_id, platform
+               source, online_task_id, platform, task_id
         FROM videos
         """;
 
@@ -352,13 +378,25 @@ public sealed class QuickCutRepository : IQuickCutRepository
         UpdatedAt = ParseDate(r.IsDBNull(21) ? null : r.GetString(21)),
         Source = r.IsDBNull(22) || !string.Equals(r.GetString(22), "online", StringComparison.OrdinalIgnoreCase) ? VideoSource.Local : VideoSource.Online,
         OnlineTaskId = r.IsDBNull(23) ? null : r.GetString(23),
-        Platform = r.IsDBNull(24) ? null : r.GetString(24)
+        Platform = r.IsDBNull(24) ? null : r.GetString(24),
+        TaskId = r.IsDBNull(25) ? null : r.GetString(25)
     };
 
     public async Task<IReadOnlyList<VideoItem>> GetVideosAsync(VideoSource source = VideoSource.Local, CancellationToken ct = default)
     {
         await using var conn = await OpenAsync(ct);
-        await using var cmd = Cmd(conn, VideoSelect + " WHERE source = $src ORDER BY sort_index, id", ("$src", SourceKey(source)));
+        // 旧版单一本地项目只包含 task_id 为空的本地视频；多任务列表中的本地文件夹任务通过 GetVideosByTaskAsync 读取
+        await using var cmd = Cmd(conn, VideoSelect + " WHERE source = $src AND task_id IS NULL ORDER BY sort_index, id", ("$src", SourceKey(source)));
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        var list = new List<VideoItem>();
+        while (await r.ReadAsync(ct)) list.Add(ReadVideo(r));
+        return list;
+    }
+
+    public async Task<IReadOnlyList<VideoItem>> GetVideosByTaskAsync(string taskId, CancellationToken ct = default)
+    {
+        await using var conn = await OpenAsync(ct);
+        await using var cmd = Cmd(conn, VideoSelect + " WHERE task_id = $tid ORDER BY sort_index, id", ("$tid", taskId));
         await using var r = await cmd.ExecuteReaderAsync(ct);
         var list = new List<VideoItem>();
         while (await r.ReadAsync(ct)) list.Add(ReadVideo(r));
@@ -390,9 +428,9 @@ public sealed class QuickCutRepository : IQuickCutRepository
         cmd.CommandText = """
             INSERT INTO videos (id, file_path, file_name, base_name, extension, sort_index, duration_ms, video_codec, audio_codec,
                 width, height, avg_fps, nominal_fps, is_vfr, file_size_bytes, status, playback_position_ms, in_point_ms, out_point_ms,
-                next_clip_number, error_message, updated_at, source, online_task_id, platform)
+                next_clip_number, error_message, updated_at, source, online_task_id, platform, task_id)
             VALUES ($id, $path, $fileName, $base, $ext, $sort, $dur, $vc, $ac, $w, $h, $avgFps, $nomFps, $vfr, $size, $status,
-                $pos, $inp, $outp, $next, $err, $now, $source, $taskId, $platform)
+                $pos, $inp, $outp, $next, $err, $now, $source, $taskId, $platform, $taskIdLocal)
             """;
         AddVideoParams(cmd, v);
         await cmd.ExecuteNonQueryAsync(ct);
@@ -425,6 +463,7 @@ public sealed class QuickCutRepository : IQuickCutRepository
         cmd.Parameters.AddWithValue("$source", SourceKey(v.Source));
         cmd.Parameters.AddWithValue("$taskId", (object?)v.OnlineTaskId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$platform", (object?)v.Platform ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$taskIdLocal", (object?)v.TaskId ?? DBNull.Value);
     }
 
     public async Task UpdateVideoAsync(VideoItem v, CancellationToken ct = default)
@@ -436,7 +475,7 @@ public sealed class QuickCutRepository : IQuickCutRepository
                 duration_ms = $dur, video_codec = $vc, audio_codec = $ac, width = $w, height = $h, avg_fps = $avgFps,
                 nominal_fps = $nomFps, is_vfr = $vfr, file_size_bytes = $size, status = $status, playback_position_ms = $pos,
                 in_point_ms = $inp, out_point_ms = $outp, next_clip_number = $next, error_message = $err, updated_at = $now,
-                source = $source, online_task_id = $taskId, platform = $platform
+                source = $source, online_task_id = $taskId, platform = $platform, task_id = $taskIdLocal
             WHERE id = $id
             """;
         AddVideoParams(cmd, v);
@@ -814,5 +853,98 @@ public sealed class QuickCutRepository : IQuickCutRepository
         cmd.Parameters.AddWithValue("$k", key);
         cmd.Parameters.AddWithValue("$v", value);
         await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    // ---------------- Tasks（本地文件夹任务 / 统一任务列表持久化）----------------
+
+    private const string TaskSelect = """
+        SELECT id, name, task_type, media_type, source, output_dir, recursive, status, progress,
+               current_item_id, last_error, created_at, updated_at, last_accessed_at
+        FROM tasks
+        """;
+
+    private static ProjectTask ReadTask(SqliteDataReader r) => new()
+    {
+        Id = r.GetString(0),
+        Name = r.GetString(1),
+        TaskType = string.Equals(r.GetString(2), "online_media", StringComparison.OrdinalIgnoreCase) ? ProjectTaskType.OnlineMedia : ProjectTaskType.LocalFolder,
+        MediaType = string.Equals(r.GetString(3), "audio", StringComparison.OrdinalIgnoreCase) ? MediaMode.Audio : MediaMode.Video,
+        Source = r.IsDBNull(4) ? "" : r.GetString(4),
+        OutputDirectory = r.IsDBNull(5) ? "" : r.GetString(5),
+        Recursive = r.GetInt32(6) != 0,
+        Status = ProjectTaskStatuses.ParseKey(r.IsDBNull(7) ? null : r.GetString(7)),
+        Progress = r.GetDouble(8),
+        CurrentItemId = r.IsDBNull(9) ? null : r.GetString(9),
+        LastError = r.IsDBNull(10) ? null : r.GetString(10),
+        CreatedAt = ParseDate(r.IsDBNull(11) ? null : r.GetString(11)),
+        UpdatedAt = ParseDate(r.IsDBNull(12) ? null : r.GetString(12)),
+        LastAccessedAt = ParseDate(r.IsDBNull(13) ? null : r.GetString(13))
+    };
+
+    private static string TaskTypeKey(ProjectTaskType t) => t == ProjectTaskType.OnlineMedia ? "online_media" : "local_folder";
+    private static string MediaTypeKey(MediaMode m) => m == MediaMode.Audio ? "audio" : "video";
+
+    public async Task<IReadOnlyList<ProjectTask>> GetTasksAsync(CancellationToken ct = default)
+    {
+        await using var conn = await OpenAsync(ct);
+        await using var cmd = Cmd(conn, TaskSelect + " ORDER BY last_accessed_at DESC, id");
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        var list = new List<ProjectTask>();
+        while (await r.ReadAsync(ct)) list.Add(ReadTask(r));
+        return list;
+    }
+
+    public async Task<ProjectTask?> GetTaskAsync(string id, CancellationToken ct = default)
+    {
+        await using var conn = await OpenAsync(ct);
+        await using var cmd = Cmd(conn, TaskSelect + " WHERE id = $id", ("$id", id));
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        return await r.ReadAsync(ct) ? ReadTask(r) : null;
+    }
+
+    public async Task UpsertTaskAsync(ProjectTask t, CancellationToken ct = default)
+    {
+        await using var conn = await OpenAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO tasks (id, name, task_type, media_type, source, output_dir, recursive, status, progress,
+                current_item_id, last_error, created_at, updated_at, last_accessed_at)
+            VALUES ($id, $name, $type, $media, $src, $out, $rec, $status, $progress, $cur, $err, $created, $updated, $accessed)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name, task_type = excluded.task_type, media_type = excluded.media_type,
+                source = excluded.source, output_dir = excluded.output_dir, recursive = excluded.recursive,
+                status = excluded.status, progress = excluded.progress, current_item_id = excluded.current_item_id,
+                last_error = excluded.last_error, updated_at = excluded.updated_at, last_accessed_at = excluded.last_accessed_at
+            """;
+        cmd.Parameters.AddWithValue("$id", t.Id);
+        cmd.Parameters.AddWithValue("$name", t.Name ?? "");
+        cmd.Parameters.AddWithValue("$type", TaskTypeKey(t.TaskType));
+        cmd.Parameters.AddWithValue("$media", MediaTypeKey(t.MediaType));
+        cmd.Parameters.AddWithValue("$src", t.Source ?? "");
+        cmd.Parameters.AddWithValue("$out", t.OutputDirectory ?? "");
+        cmd.Parameters.AddWithValue("$rec", t.Recursive ? 1 : 0);
+        cmd.Parameters.AddWithValue("$status", t.Status.ToKey());
+        cmd.Parameters.AddWithValue("$progress", t.Progress);
+        cmd.Parameters.AddWithValue("$cur", (object?)t.CurrentItemId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$err", (object?)t.LastError ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$created", DateText(t.CreatedAt) ?? NowText());
+        cmd.Parameters.AddWithValue("$updated", DateText(t.UpdatedAt) ?? NowText());
+        cmd.Parameters.AddWithValue("$accessed", DateText(t.LastAccessedAt) ?? NowText());
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>删除任务记录及其任务内视频与片段记录；不会删除任何磁盘上的源文件或已导出文件。</summary>
+    public async Task DeleteTaskAsync(string id, CancellationToken ct = default)
+    {
+        await using var conn = await OpenAsync(ct);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+        await using (var del = conn.CreateCommand())
+        {
+            del.Transaction = tx;
+            del.CommandText = "DELETE FROM clips WHERE video_id IN (SELECT id FROM videos WHERE task_id = $tid); DELETE FROM videos WHERE task_id = $tid; DELETE FROM tasks WHERE id = $tid;";
+            del.Parameters.AddWithValue("$tid", id);
+            await del.ExecuteNonQueryAsync(ct);
+        }
+        await tx.CommitAsync(ct);
     }
 }

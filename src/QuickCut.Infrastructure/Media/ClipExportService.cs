@@ -23,13 +23,15 @@ public sealed class ClipExportService : IClipExportService
     private readonly IFfmpegTools _tools;
     private readonly IMediaAnalyzer _analyzer;
     private readonly ILogger _logger;
+    private readonly IPreciseAudioExportService? _preciseAudio;
 
-    public ClipExportService(IQuickCutRepository repo, IFfmpegTools tools, IMediaAnalyzer analyzer, ILogger logger)
+    public ClipExportService(IQuickCutRepository repo, IFfmpegTools tools, IMediaAnalyzer analyzer, ILogger logger, IPreciseAudioExportService? preciseAudio = null)
     {
         _repo = repo;
         _tools = tools;
         _analyzer = analyzer;
         _logger = logger;
+        _preciseAudio = preciseAudio;
     }
 
     public async Task<ExportBatchResult> ExportBatchAsync(
@@ -95,6 +97,8 @@ public sealed class ClipExportService : IClipExportService
         }
 
         var sourceInfo = analysis.Info;
+        // 纯音频素材（仅音频模式下载的音频 / 无视频流的音频文件）：走音频流复制截取，不做关键帧对齐与视频帧数限制
+        bool audioOnly = sourceInfo.IsAudioOnly || video.IsAudioOnly;
         var tempFilesToClean = new List<string>();
 
         for (int i = 0; i < ordered.Count; i++)
@@ -132,8 +136,10 @@ public sealed class ClipExportService : IClipExportService
             var sw = Stopwatch.StartNew();
             try
             {
-                // 1) 关键帧对齐规划（真实帧时间戳，不做固定帧率假设）
-                var plan = KeyframeExportPlanner.Plan(clip.StartMs, clip.EndMs, analysis.KeyframesMs, sourceInfo.DurationMs);
+                // 1) 范围规划：视频按关键帧向外对齐；音频没有关键帧，直接取请求区间（精度受音频编码帧限制）
+                var plan = audioOnly
+                    ? AudioClipPlanner.Plan(clip.StartMs, clip.EndMs, sourceInfo.DurationMs)
+                    : KeyframeExportPlanner.Plan(clip.StartMs, clip.EndMs, analysis.KeyframesMs, sourceInfo.DurationMs);
                 if (plan.ActualEndMs <= plan.ActualStartMs)
                     throw new InvalidOperationException("片段的实际导出范围无效（结束时间不晚于开始时间）。");
 
@@ -176,18 +182,43 @@ public sealed class ClipExportService : IClipExportService
                 _logger.Information("开始导出 {Clip} [{Start} → {End}] => {Temp}",
                     clip.FileName, plan.ActualStartMs, plan.ActualEndMs, tempPath);
 
-                // 5) 计算本次要复制的视频帧数（真实帧时间戳 + 关键帧前导帧补偿），再执行 FFmpeg Stream Copy
-                var (playableFrames, leadingFrames) = CountClipFrames(analysis, plan);
-                if (playableFrames <= 0)
-                    throw new ExportException("标记范围内没有可导出的视频帧。");
-                int framesToCopy = playableFrames + leadingFrames;
+                // 5) 视频：计算要复制的真实帧数（关键帧前导帧补偿）后 Stream Copy；音频：音频流复制截取
+                int playableFrames = 0;
+                int framesToCopy = 0;
+                if (!audioOnly)
+                {
+                    var (frames, leadingFrames) = CountClipFrames(analysis, plan);
+                    playableFrames = frames;
+                    if (playableFrames <= 0)
+                        throw new ExportException("标记范围内没有可导出的视频帧。");
+                    framesToCopy = playableFrames + leadingFrames;
+                }
 
-                await RunFfmpegAsync(clip, sourceInfo, plan, framesToCopy, tempPath, i, total, progress, ct);
+                if (audioOnly)
+                {
+                    try
+                    {
+                        await RunFfmpegAsync(clip, sourceInfo, plan, 0, tempPath, i, total, progress, ct, audioOnly: true);
+                    }
+                    catch (ExportException) when (_preciseAudio is not null && !ct.IsCancellationRequested)
+                    {
+                        // 音频流复制失败且已注册精确重编码扩展：清理临时文件后改用扩展实现重编码截取
+                        _logger.Warning("音频流复制失败，改用精确重编码扩展：{Clip}", clip.FileName);
+                        if (tempPath is not null) TryDeleteFile(tempPath, tempFilesToClean);
+                        bool ok = await _preciseAudio.TryExportAsync(sourceInfo.FilePath, plan.ActualStartMs, plan.ActualEndMs, tempPath!, ct);
+                        if (!ok) throw;
+                        if (tempPath is not null) tempFilesToClean.Add(tempPath);
+                    }
+                }
+                else
+                {
+                    await RunFfmpegAsync(clip, sourceInfo, plan, framesToCopy, tempPath, i, total, progress, ct);
+                }
                 ct.ThrowIfCancellationRequested();
 
                 // 6) 校验临时文件
                 var expectedDuration = plan.ActualDurationMs;
-                await VerifyTempFileAsync(tempPath, sourceInfo, expectedDuration, playableFrames, ct);
+                await VerifyTempFileAsync(tempPath!, sourceInfo, expectedDuration, playableFrames, ct, audioOnly);
                 ct.ThrowIfCancellationRequested();
 
                 // 7) 原子改名到正式文件（若此刻又冲突，继续追加后缀，绝不覆盖）
@@ -476,10 +507,12 @@ public sealed class ClipExportService : IClipExportService
 
     private async Task RunFfmpegAsync(
         ClipItem clip, MediaInfo source, KeyframePlan plan, int framesToCopy, string tempPath,
-        int index, int total, IProgress<ExportProgress>? progress, CancellationToken ct)
+        int index, int total, IProgress<ExportProgress>? progress, CancellationToken ct, bool audioOnly = false)
     {
         var ffmpeg = _tools.FfmpegPath;
-        var args = BuildFfmpegArguments(source, plan, framesToCopy, tempPath);
+        var args = audioOnly
+            ? BuildAudioFfmpegArguments(source, plan, tempPath)
+            : BuildFfmpegArguments(source, plan, framesToCopy, tempPath);
         var expectedMs = Math.Max(1, plan.ActualDurationMs);
 
         var psi = new ProcessStartInfo
@@ -614,9 +647,33 @@ public sealed class ClipExportService : IClipExportService
         return args;
     }
 
+    /// <summary>
+    /// 构造音频片段截取参数（public 便于单元测试断言绝不包含视频映射与视频编码选项）：
+    /// 只映射音频流并做音频流复制（-vn -map 0:a:0 -c:a copy），不重编码、不带视频流。
+    /// </summary>
+    public static IReadOnlyList<string> BuildAudioFfmpegArguments(MediaInfo source, KeyframePlan plan, string tempOutputPath)
+    {
+        var startSec = (Math.Max(0, plan.ActualStartMs) / 1000.0).ToString("0.000", CultureInfo.InvariantCulture);
+        var durationSec = (Math.Max(1, plan.ActualDurationMs) / 1000.0).ToString("0.000", CultureInfo.InvariantCulture);
+        return new List<string>
+        {
+            "-hide_banner", "-loglevel", "error", "-nostats",
+            "-progress", "pipe:1", "-y",
+            "-ss", startSec,
+            "-i", source.FilePath,
+            "-vn",
+            "-map", "0:a:0",
+            "-c:a", "copy",
+            "-sn", "-dn",
+            "-map_chapters", "-1",
+            "-t", durationSec,
+            tempOutputPath
+        };
+    }
+
     // ---------------- 校验 ----------------
 
-    private async Task VerifyTempFileAsync(string tempPath, MediaInfo source, long expectedDurationMs, int expectedPlayableFrames, CancellationToken ct)
+    private async Task VerifyTempFileAsync(string tempPath, MediaInfo source, long expectedDurationMs, int expectedPlayableFrames, CancellationToken ct, bool audioOnly = false)
     {
         if (!File.Exists(tempPath))
             throw new ExportException("导出校验失败：FFmpeg 未生成临时文件。");
@@ -687,6 +744,14 @@ public sealed class ClipExportService : IClipExportService
             throw new ExportException("导出校验失败：解析媒体包统计异常（" + ex.Message + "）。");
         }
 
+        if (audioOnly)
+        {
+            if (source.HasAudio && audioPackets <= 0)
+                throw new ExportException("导出校验失败：导出文件中没有音频帧。");
+            if (videoPackets > 0)
+                throw new ExportException("导出校验失败：音频片段中不应包含视频流。");
+            return;
+        }
         if (videoPackets <= 0)
             throw new ExportException("导出校验失败：导出文件中没有视频帧。");
         if (expectedPlayableFrames > 0 && videoPackets < expectedPlayableFrames)

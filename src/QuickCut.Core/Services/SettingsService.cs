@@ -67,5 +67,6 @@ public sealed class SettingsService : ISettingsService
         s.CookieBrowser = CookieBrowsers.Normalize(s.CookieBrowser);
         s.CookieFile = (s.CookieFile ?? "").Trim().Trim('"');
         s.ProxyUrl = (s.ProxyUrl ?? "").Trim();
+        s.AudioFormat = AudioFormats.Normalize(s.AudioFormat);
     }
 }

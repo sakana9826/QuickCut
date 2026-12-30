@@ -27,6 +27,8 @@ public sealed class MainViewModel : ObservableObject
     private readonly IOnlineMediaResolver _resolver;
     private readonly IYtDlpTools _ytdlp;
     private readonly IMediaCacheService _cache;
+    private readonly TaskBoardService _board;
+    private readonly LocalTaskService _localTasks;
 
     private object _currentPage;
     private bool _isBusy;
@@ -48,14 +50,16 @@ public sealed class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(IsOnlinePage));
             OnPropertyChanged(nameof(PageTitle));
             OnPropertyChanged(nameof(PageSubtitle));
+            RaiseNavState();
         }
     }
     public bool IsCutPage => ReferenceEquals(_currentPage, Cut);
     public bool IsOnlinePage => ReferenceEquals(_currentPage, Online);
-    public string PageTitle => IsCutPage ? "粗剪工作台" : (IsOnlinePage ? "在线视频" : "");
+    public string PageTitle => IsCutPage ? "粗剪工作台" : (IsOnlinePage ? "在线视频" : (Home.IsLocalScope ? "本地视频" : "我的处理任务"));
     public string PageSubtitle => IsCutPage
         ? (Cut.CurrentVideo is null ? "粗剪" : Cut.CurrentVideo.FileName)
-        : (IsOnlinePage ? "粘贴链接 → 解析 → 选清晰度 → 下载 → 进入同一套粗剪流程" : "把看视频的时间留给判断");
+        : (IsOnlinePage ? "粘贴链接 → 选模式（视频 / 仅音频）→ 解析 → 下载 → 进入粗剪流程"
+            : (Home.IsLocalScope ? "本地文件夹任务" : "把看视频的时间留给判断"));
 
     public bool IsBusy
     {
@@ -78,7 +82,10 @@ public sealed class MainViewModel : ObservableObject
         IMediaQueueService queueService,
         IOnlineMediaResolver resolver,
         IYtDlpTools ytdlp,
-        IMediaCacheService cache)
+        IMediaCacheService cache,
+        TaskBoardService board,
+        LocalTaskService localTasks,
+        IWaveformService waveform)
     {
         _repo = repo;
         _settingsService = settingsService;
@@ -91,12 +98,66 @@ public sealed class MainViewModel : ObservableObject
         _resolver = resolver;
         _ytdlp = ytdlp;
         _cache = cache;
+        _board = board;
+        _localTasks = localTasks;
 
-        Home = new HomeViewModel(this, dialogs, repo);
-        Cut = new CutViewModel(this, repo, analyzer, exporter, playback, thumbnails, settingsService, dialogs);
+        Home = new HomeViewModel(this, dialogs, repo, board);
+        Cut = new CutViewModel(this, repo, analyzer, exporter, playback, thumbnails, settingsService, dialogs, localTasks, waveform);
         Online = new OnlineViewModel(this, download, queueService, cache, ytdlp, settingsService, dialogs, paths);
         Cut.SubtitleChanged += () => OnPropertyChanged(nameof(PageSubtitle));
+
+        ToggleSidebarCommand = new RelayCommand(() => SidebarCollapsed = !SidebarCollapsed);
+        NavigateHomeCommand = new RelayCommand(() => NavigateHome());
+        NavigateLocalCommand = new AsyncRelayCommand(NavigateLocalAsync, onError: ex => Log.Warning(ex, "打开本地视频任务失败"));
+        NavigateOnlineCommand = new AsyncRelayCommand(() => NavigateOnlineAsync(), onError: ex => Log.Warning(ex, "打开在线视频失败"));
+        OpenTagManagerNavCommand = new AsyncRelayCommand(() => ShowTagManagerAsync(), onError: ex => Log.Warning(ex, "打开标签管理失败"));
+        OpenSettingsNavCommand = new AsyncRelayCommand(() => ShowSettingsAsync(), onError: ex => Log.Warning(ex, "打开设置失败"));
+
         _currentPage = Home;
+    }
+
+    // ================= 侧边栏与导航 =================
+
+    public bool SidebarCollapsed
+    {
+        get => Settings.SidebarCollapsed;
+        set
+        {
+            if (Settings.SidebarCollapsed == value) return;
+            Settings.SidebarCollapsed = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SidebarExpanded));
+            OnPropertyChanged(nameof(SidebarToggleGlyph));
+            OnPropertyChanged(nameof(SidebarToggleTooltip));
+            _ = SaveSidebarAsync();
+        }
+    }
+    public bool SidebarExpanded => !SidebarCollapsed;
+    public string SidebarToggleGlyph => SidebarCollapsed ? "\uE76C" : "\uE76B";
+    public string SidebarToggleTooltip => SidebarCollapsed ? "展开侧边栏" : "收起侧边栏";
+
+    private async Task SaveSidebarAsync()
+    {
+        try { await _settingsService.SaveAsync(Settings); }
+        catch (Exception ex) { Log.Warning(ex, "保存侧边栏状态失败"); }
+    }
+
+    public bool IsHomeNavActive => ReferenceEquals(CurrentPage, Home) && Home.IsAllScope;
+    public bool IsLocalNavActive => ReferenceEquals(CurrentPage, Home) && Home.IsLocalScope;
+    public bool IsOnlineNavActive => IsOnlinePage;
+
+    public RelayCommand ToggleSidebarCommand { get; }
+    public RelayCommand NavigateHomeCommand { get; }
+    public AsyncRelayCommand NavigateLocalCommand { get; }
+    public AsyncRelayCommand NavigateOnlineCommand { get; }
+    public AsyncRelayCommand OpenTagManagerNavCommand { get; }
+    public AsyncRelayCommand OpenSettingsNavCommand { get; }
+
+    private void RaiseNavState()
+    {
+        OnPropertyChanged(nameof(IsHomeNavActive));
+        OnPropertyChanged(nameof(IsLocalNavActive));
+        OnPropertyChanged(nameof(IsOnlineNavActive));
     }
 
     public string DataDirectory => _paths.RootDirectory;
@@ -115,6 +176,14 @@ public sealed class MainViewModel : ObservableObject
             _ffmpegResult = await _ffmpegTools.DetectAsync(Settings.FfmpegPath, Settings.FfprobePath);
             ApplyFfmpegResultToHome();
             ApplyOnlineTools();
+
+            // 上次异常退出时滞留在“正在粗剪 / 正在导出”的本地任务 → 统一回落为「已暂停」，可继续处理
+            try
+            {
+                var stale = await _board.RecoverStaleTasksAsync();
+                if (stale > 0) Log.Information("任务恢复：{Count} 个任务从运行中状态回落为已暂停", stale);
+            }
+            catch (Exception ex) { Log.Warning(ex, "恢复任务状态失败"); }
 
             // 上次异常退出时滞留在“正在导出”的片段 → 一律标记为失败，绝不当作成功
             var recovered = await _repo.RecoverInterruptedExportsAsync(DateTimeOffset.Now, "上次导出被意外中断，未完成的导出已标记为失败，可重新导出。");
@@ -237,6 +306,9 @@ public sealed class MainViewModel : ObservableObject
             if (sync.AddedCount > 0 || sync.RemovedCount > 0)
                 Log.Information("项目同步：新增 {Added}，移除 {Removed}，共 {Total}", sync.AddedCount, sync.RemovedCount, sync.Videos.Count);
 
+            // 旧版单一本地项目流程：不关联 tasks 表任务
+            Cut.CurrentTaskId = null;
+            Cut.NextVideoProvider = null;
             // 先切到粗剪页并等预览控件（VideoView）加载完成，再加载视频开始播放：
             // libvlc 只在播放开始前读取一次窗口句柄，顺序反了视频会跑到独立窗口里。
             CurrentPage = Cut;
@@ -287,6 +359,23 @@ public sealed class MainViewModel : ObservableObject
         if (IsCutPage) await Cut.DeactivateAsync();
         CurrentPage = Online;
         await Online.ActivateAsync();
+    }
+
+    /// <summary>侧边栏「本地视频」：回到首页并只显示本地文件夹任务。</summary>
+    public async Task NavigateLocalAsync()
+    {
+        Home.ClearError();
+        if (IsCutPage)
+        {
+            Cut.NextVideoProvider = null;
+            await Cut.DeactivateAsync();
+        }
+        Home.SetScope(HomeScope.Local);
+        CurrentPage = Home;
+        await RefreshHomeAsync();
+        RaiseNavState();
+        OnPropertyChanged(nameof(PageTitle));
+        OnPropertyChanged(nameof(PageSubtitle));
     }
 
     /// <summary>
@@ -378,6 +467,7 @@ public sealed class MainViewModel : ObservableObject
             };
 
             // 与本地粗剪完全一致：切换页面 → 等预览控件就绪 → LoadAsync（后续播放/打点/标签/命名/导出全部复用）
+            Cut.CurrentTaskId = null;
             Cut.NextVideoProvider = GetNextOnlineVideoAsync;
             CurrentPage = Cut;
             await Cut.WaitForViewReadyAsync();
@@ -493,9 +583,324 @@ public sealed class MainViewModel : ObservableObject
             Cut.NextVideoProvider = null;
             _ = Cut.DeactivateAsync();
         }
+        Home.SetScope(HomeScope.All);
         CurrentPage = Home;
         _ = RefreshHomeAsync();
         if (wasCut) _ = Online.ActivateAsync();
+        RaiseNavState();
+        OnPropertyChanged(nameof(PageTitle));
+        OnPropertyChanged(nameof(PageSubtitle));
+    }
+
+    // ================= 统一任务列表：新建 / 继续 / 放弃 / 删除 =================
+
+    /// <summary>「新建本地任务」：选择输入文件夹（复用上次输出目录，必要时再选输出文件夹）→ 建任务 → 扫描 → 进入粗剪。</summary>
+    public async Task NewLocalTaskAsync()
+    {
+        if (IsBusy) return;
+        Home.ClearError();
+
+        string? input = _dialogs.PickFolder("选择输入文件夹（放原视频）", Home.InputDirectory);
+        if (string.IsNullOrWhiteSpace(input)) return;
+
+        string output = Home.OutputDirectory ?? "";
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            try
+            {
+                var parent = Path.GetDirectoryName(input.TrimEnd('\\', '/'));
+                if (!string.IsNullOrEmpty(parent)) output = Path.Combine(parent, "QuickCut导出");
+            }
+            catch { output = ""; }
+            string? picked = _dialogs.PickFolder("选择输出文件夹（统一存放导出片段）", output);
+            if (string.IsNullOrWhiteSpace(picked)) return;
+            output = picked;
+        }
+
+        await StartLocalTaskAsync(input, output, Settings.RecursiveScan);
+    }
+
+    /// <summary>创建/复用本地文件夹任务并进入粗剪（扫描文件夹，保留已有进度与片段）。</summary>
+    public async Task StartLocalTaskAsync(string inputRaw, string outputRaw, bool recursive)
+    {
+        if (IsBusy) return;
+        Home.ClearError();
+
+        string input, output;
+        try
+        {
+            input = PathSafety.NormalizeDirectory(inputRaw);
+            output = PathSafety.NormalizeDirectory(outputRaw);
+        }
+        catch (Exception ex)
+        {
+            Home.SetError("文件夹路径无效：" + ex.Message);
+            return;
+        }
+        var check = PathSafety.ValidateInputOutput(input, output);
+        if (!check.IsValid) { Home.SetError(check.Message); return; }
+        if (!Directory.Exists(input)) { Home.SetError("输入文件夹不存在：" + input); return; }
+
+        if (!_ffmpegResult.Success)
+        {
+            Home.SetError("FFmpeg / FFprobe 不可用：" + _ffmpegResult.ErrorMessage + " 请先在「设置」中指定路径并检测。");
+            await ShowSettingsAsync();
+            return;
+        }
+
+        IsBusy = true;
+        Home.IsBusy = true;
+        try
+        {
+            Settings.DefaultInputDirectory = input;
+            Settings.DefaultOutputDirectory = output;
+            Settings.RecursiveScan = recursive;
+            try { await _settingsService.SaveAsync(Settings); }
+            catch (Exception ex) { Log.Warning(ex, "保存设置失败"); }
+
+            var task = await _localTasks.EnsureTaskAsync(input, output, recursive);
+            var sync = await _localTasks.SyncTaskAsync(task);
+            if (sync.Videos.Count == 0)
+            {
+                Home.SetError("输入文件夹里没有找到支持的视频（MP4 / MOV / MKV / AVI）。" +
+                              (recursive ? "" : "如果视频在子文件夹里，请到「设置」勾选「递归扫描子文件夹」。"));
+                await RefreshHomeAsync();
+                return;
+            }
+            Log.Information("本地任务同步：{Task} 新增 {Added}，移除 {Removed}，共 {Total}", task.Name, sync.AddedCount, sync.RemovedCount, sync.Videos.Count);
+            await EnterCutForTaskAsync(sync.Task, sync.Videos);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "新建本地任务失败");
+            Home.SetError("无法开始本地任务：" + ex.Message);
+        }
+        finally
+        {
+            IsBusy = false;
+            Home.IsBusy = false;
+        }
+    }
+
+    /// <summary>把本地文件夹任务装载进粗剪页：恢复当前视频 / 播放位置 / 未导出片段。</summary>
+    private async Task EnterCutForTaskAsync(ProjectTask task, IReadOnlyList<VideoItem> videos)
+    {
+        task.LastAccessedAt = DateTimeOffset.Now;
+        task.Status = task.Status == ProjectTaskStatus.Completed || task.Status == ProjectTaskStatus.ExportFailed
+            ? task.Status
+            : ProjectTaskStatus.Cutting;
+        await _repo.UpsertTaskAsync(task);
+
+        var project = new ProjectState
+        {
+            InputDirectory = task.Source,
+            OutputDirectory = task.OutputDirectory,
+            CurrentVideoId = task.CurrentItemId,
+            UpdatedAt = DateTimeOffset.Now
+        };
+        try { await _repo.SaveProjectAsync(project); } catch (Exception ex) { Log.Warning(ex, "保存项目状态失败"); }
+
+        Cut.CurrentTaskId = task.Id;
+        Cut.NextVideoProvider = null;
+        CurrentPage = Cut;
+        OnPropertyChanged(nameof(PageSubtitle));
+        await Cut.WaitForViewReadyAsync();
+        await Cut.LoadAsync(project, videos, Settings);
+    }
+
+    /// <summary>首页任务卡片「继续处理 / 查看」。</summary>
+    public async Task ContinueTaskAsync(TaskCardViewModel card)
+    {
+        if (IsBusy) return;
+        var item = card.Item;
+        Home.ClearError();
+        if (item.IsLegacy)
+        {
+            await StartCutAsync();
+            return;
+        }
+        if (item.IsOnline)
+        {
+            await NavigateOnlineAsync();
+            await StartOnlineCutAsync(item.OnlineTaskId);
+            return;
+        }
+
+        if (!_ffmpegResult.Success)
+        {
+            Home.SetError("FFmpeg / FFprobe 不可用：" + _ffmpegResult.ErrorMessage + " 请先在「设置」中指定路径并检测。");
+            await ShowSettingsAsync();
+            return;
+        }
+
+        IsBusy = true;
+        Home.IsBusy = true;
+        try
+        {
+            var task = await _repo.GetTaskAsync(item.Id);
+            if (task is null) { await RefreshHomeAsync(); return; }
+            if (!Directory.Exists(task.Source))
+            {
+                Home.SetError($"任务「{task.Name}」的输入文件夹已不存在：{task.Source}");
+                return;
+            }
+            var sync = await _localTasks.SyncTaskAsync(task);
+            if (sync.Videos.Count == 0)
+            {
+                Home.SetError($"任务「{task.Name}」的输入文件夹里没有找到支持的视频。");
+                await RefreshHomeAsync();
+                return;
+            }
+            await EnterCutForTaskAsync(sync.Task, sync.Videos);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "继续本地任务失败");
+            Home.SetError("无法继续任务：" + ex.Message);
+        }
+        finally
+        {
+            IsBusy = false;
+            Home.IsBusy = false;
+        }
+    }
+
+    /// <summary>首页任务卡片「放弃任务」：二次确认后放弃整个任务（保留原始文件与已导出文件）。</summary>
+    public async Task AbandonTaskAsync(TaskCardViewModel card)
+    {
+        if (IsBusy) return;
+        var item = card.Item;
+        string message = item.IsOnline
+            ? "确定放弃该在线任务吗？该任务将从处理队列中移除，未导出的片段将一并放弃。\n\n已成功导出的片段与磁盘文件会保留；原始下载缓存会在不再被其他任务引用时释放。"
+            : "确定放弃该任务吗？任务内未导出的片段与未完成的视频会从队列中移除。\n\n原始视频文件与已成功导出的片段（及其记录）会保留。";
+        if (!_dialogs.Confirm("放弃任务？", message, "确认放弃", "取消", danger: true)) return;
+
+        IsBusy = true;
+        Home.IsBusy = true;
+        try
+        {
+            if (item.IsOnline)
+            {
+                await AbandonOnlineTaskAsync(item.OnlineTaskId ?? item.Id);
+            }
+            else if (!item.IsLegacy)
+            {
+                var (kept, removed) = await _localTasks.AbandonTaskAsync(item.Id);
+                Log.Information("放弃本地任务 {Task}：移除 {Removed} 个未完成视频，保留 {Kept} 个已导出片段", item.Title, removed, kept);
+            }
+            await RefreshHomeAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "放弃任务失败");
+            Home.SetError("放弃任务失败：" + ex.Message);
+        }
+        finally
+        {
+            IsBusy = false;
+            Home.IsBusy = false;
+        }
+    }
+
+    /// <summary>放弃一个在线任务：移出队列并释放缓存引用；删除未导出片段记录；保留已导出片段记录与文件。</summary>
+    private async Task AbandonOnlineTaskAsync(string taskId)
+    {
+        DownloadTask? task = null;
+        try { task = await _download.GetTaskAsync(taskId); } catch (Exception ex) { Log.Warning(ex, "读取在线任务失败"); }
+        string? videoId = task?.SourceVideoId;
+        if (videoId is null && !string.IsNullOrWhiteSpace(task?.FilePath))
+        {
+            var byPath = await _repo.GetVideoByPathAsync(task!.FilePath!);
+            videoId = byPath?.Id;
+        }
+        if (!string.IsNullOrWhiteSpace(videoId))
+        {
+            var clips = await _repo.GetClipsAsync(videoId!, CancellationToken.None);
+            var exported = clips.Where(c => c.ExportStatus == ClipExportStatus.Exported).ToList();
+            foreach (var clip in clips.Where(c => c.ExportStatus != ClipExportStatus.Exported))
+            {
+                await _repo.DeleteClipAsync(clip.Id);
+                if (!string.IsNullOrEmpty(clip.ThumbnailPath))
+                {
+                    try { if (File.Exists(clip.ThumbnailPath)) File.Delete(clip.ThumbnailPath); } catch { /* 忽略 */ }
+                }
+            }
+            if (exported.Count == 0)
+                await _repo.DeleteVideosAsync(new[] { videoId! });
+            else
+            {
+                var video = await _repo.GetVideoAsync(videoId!);
+                if (video is not null)
+                {
+                    video.Status = VideoStatus.Completed;
+                    video.InPointMs = null;
+                    video.OutPointMs = null;
+                    video.ErrorMessage = null;
+                    video.UpdatedAt = DateTimeOffset.Now;
+                    await _repo.UpdateVideoAsync(video);
+                }
+            }
+        }
+        // 移出队列（已完成任务保留缓存文件；未完成任务清理其缓存目录），缓存清理服务会保护仍被其他任务 / 视频引用的文件
+        await _download.RemoveAsync(taskId);
+    }
+
+    /// <summary>粗剪页「放弃当前视频」时调用：在线任务释放缓存引用（移出队列，不误删仍被引用的缓存）。</summary>
+    public async Task ReleaseOnlineTaskAsync(string onlineTaskId)
+    {
+        try { await _download.RemoveAsync(onlineTaskId); }
+        catch (Exception ex) { Log.Warning(ex, "释放在线任务失败 {Task}", onlineTaskId); }
+    }
+
+    /// <summary>首页任务卡片「删除任务 / 删除记录 / 清除项目」：只删除数据库记录，不删除任何磁盘文件。</summary>
+    public async Task DeleteTaskAsync(TaskCardViewModel card)
+    {
+        if (IsBusy) return;
+        var item = card.Item;
+        string message = "确定删除该任务的记录吗？\n\n只会移除任务与片段记录，不会删除原始视频、已导出的片段文件或下载缓存文件。";
+        if (item.IsLegacy) message = "确定清除旧版本地项目的记录吗？\n\n只会移除数据库中的视频与片段记录，不会删除原始视频与已导出的文件。";
+        if (!_dialogs.Confirm("删除任务记录？", message, "删除记录", "取消", danger: true)) return;
+
+        IsBusy = true;
+        Home.IsBusy = true;
+        try
+        {
+            if (item.IsLegacy)
+            {
+                var project = await _repo.GetProjectAsync();
+                await _repo.ResetProjectDataAsync(project.InputDirectory, project.OutputDirectory);
+            }
+            else if (item.IsOnline)
+            {
+                var taskId = item.OnlineTaskId ?? item.Id;
+                string? videoId = null;
+                try
+                {
+                    var t = await _download.GetTaskAsync(taskId);
+                    videoId = t?.SourceVideoId;
+                    if (videoId is null && !string.IsNullOrWhiteSpace(t?.FilePath))
+                        videoId = (await _repo.GetVideoByPathAsync(t!.FilePath!))?.Id;
+                }
+                catch (Exception ex) { Log.Warning(ex, "读取在线任务失败"); }
+                await _download.RemoveAsync(taskId);
+                if (!string.IsNullOrWhiteSpace(videoId)) await _repo.DeleteVideosAsync(new[] { videoId! });
+            }
+            else
+            {
+                await _repo.DeleteTaskAsync(item.Id);
+            }
+            await RefreshHomeAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "删除任务失败");
+            Home.SetError("删除任务失败：" + ex.Message);
+        }
+        finally
+        {
+            IsBusy = false;
+            Home.IsBusy = false;
+        }
     }
 
     public async Task ShowSettingsAsync()

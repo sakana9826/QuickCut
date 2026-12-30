@@ -26,6 +26,12 @@ public sealed class AppSettings
     public string CookieFile { get; set; } = "";
     /// <summary>可选的网络代理（如 http://127.0.0.1:7890；留空 = 使用系统/环境变量代理）。</summary>
     public string ProxyUrl { get; set; } = "";
+    /// <summary>仅音频模式默认输出格式：original（原始最佳音频，默认）/ mp3 / m4a / wav。</summary>
+    public string AudioFormat { get; set; } = AudioFormats.Original;
+
+    // ---- 界面 ----
+    /// <summary>左侧边栏是否收起（记住上次状态）。</summary>
+    public bool SidebarCollapsed { get; set; }
 
     public AppSettings Clone() => new()
     {
@@ -44,7 +50,9 @@ public sealed class AppSettings
         YtDlpPath = YtDlpPath,
         CookieBrowser = CookieBrowser,
         CookieFile = CookieFile,
-        ProxyUrl = ProxyUrl
+        ProxyUrl = ProxyUrl,
+        AudioFormat = AudioFormat,
+        SidebarCollapsed = SidebarCollapsed
     };
 }
 
@@ -63,6 +71,42 @@ public static class CookieBrowsers
     {
         var key = (id ?? "").Trim().ToLowerInvariant();
         return All.Any(b => b.Id == key) ? key : "";
+    }
+}
+
+/// <summary>在线「仅音频模式」的音频格式选项。</summary>
+public static class AudioFormats
+{
+    public const string Original = "original";
+    public const string Mp3 = "mp3";
+    public const string M4a = "m4a";
+    public const string Wav = "wav";
+
+    public static readonly IReadOnlyList<(string Id, string Title)> All = new[]
+    {
+        (Original, "原始最佳音频（保留原编码，推荐）"),
+        (Mp3, "MP3"),
+        (M4a, "M4A"),
+        (Wav, "WAV")
+    };
+
+    public static string Normalize(string? id)
+    {
+        var key = (id ?? "").Trim().ToLowerInvariant();
+        return key switch
+        {
+            Mp3 => Mp3,
+            M4a => M4a,
+            Wav => Wav,
+            _ => Original
+        };
+    }
+
+    public static string Title(string? id)
+    {
+        var key = Normalize(id);
+        foreach (var (k, t) in All) if (k == key) return t;
+        return "原始最佳音频";
     }
 }
 

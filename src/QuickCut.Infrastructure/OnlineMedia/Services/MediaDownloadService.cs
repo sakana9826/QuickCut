@@ -53,8 +53,13 @@ public sealed class MediaDownloadService : IMediaDownloadService
 
     // ---------------- 解析入队 ----------------
 
-    public async Task<AddUrlResult> AddUrlAsync(string rawInput, CancellationToken ct = default)
+    public Task<AddUrlResult> AddUrlAsync(string rawInput, CancellationToken ct = default)
+        => AddUrlAsync(rawInput, MediaMode.Video, AudioFormats.Original, ct);
+
+    /// <summary>按指定媒体模式解析入队：视频模式（默认）或仅音频模式（原始最佳音频 / MP3 / M4A / WAV）。</summary>
+    public async Task<AddUrlResult> AddUrlAsync(string rawInput, MediaMode mode, string audioFormat, CancellationToken ct = default)
     {
+        audioFormat = AudioFormats.Normalize(audioFormat);
         if (!OnlineUrlParser.TryExtractUrl(rawInput, out var url, out var urlError))
             throw new OnlineMediaException(OnlineErrorKind.InvalidUrl, urlError);
 
@@ -92,9 +97,10 @@ public sealed class MediaDownloadService : IMediaDownloadService
             info.Platform = remotePlatform;
             var now = DateTimeOffset.Now;
 
-            // 1) 队列中已有同一视频：不重复解析下载
+            // 1) 队列中已有同一视频（且媒体模式一致）：不重复解析下载
+            //    同一链接的视频版与音频版互不冲突：模式不同时各自独立成任务（视频模式与仅音频模式可同时存在）
             var inQueue = await _store.FindByRemoteAsync(remotePlatform, info.RemoteId, ct).ConfigureAwait(false);
-            if (inQueue is not null)
+            if (inQueue is not null && inQueue.MediaMode == mode)
             {
                 Fire(inQueue);
                 var cachedCompleted = inQueue.Status == DownloadStatus.Completed && FileExists(inQueue.FilePath);
@@ -108,8 +114,18 @@ public sealed class MediaDownloadService : IMediaDownloadService
                 };
             }
 
-            // 2) 命中已完成缓存：不重复下载完整文件
+            // 2) 命中已完成缓存：不重复下载完整文件（仅当媒体模式与音频格式一致时才算命中）
             var cached = await _store.FindCompletedByRemoteAsync(remotePlatform, info.RemoteId, ct).ConfigureAwait(false);
+            bool cacheCompatible = cached is not null && cached.MediaMode == mode &&
+                (mode == MediaMode.Video || AudioFormats.Normalize(cached.AudioFormat) == audioFormat);
+            if (cached is not null && !cacheCompatible)
+            {
+                // 已有缓存是另一种媒体模式：不复用，另建一条任务记录（同一远程视频允许同时存在视频版与音频版）
+                var existingOther = cached;
+                cached = null;
+                _logger.Information("缓存记录媒体模式不匹配（已有 {Mode}/{Fmt}），为 {NewMode}/{NewFmt} 新建任务",
+                    existingOther.MediaMode, existingOther.AudioFormat, mode, audioFormat);
+            }
             if (cached is not null && FileExists(cached.FilePath))
             {
                 if (!cached.InQueue)
@@ -157,6 +173,7 @@ public sealed class MediaDownloadService : IMediaDownloadService
                     UpdatedAt = now
                 };
                 ResetForNewAttempt(task, info, now);
+                ApplyMode(task, mode, audioFormat);
                 await _store.AddAsync(task, ct).ConfigureAwait(false);
                 _logger.Information("解析入队：{Platform} {Id} 《{Title}》 清晰度 {Formats} 档", task.Platform, task.RemoteId, task.Title, task.Formats.Count);
             }
@@ -175,6 +192,39 @@ public sealed class MediaDownloadService : IMediaDownloadService
         {
             _addLock.Release();
         }
+    }
+
+    /// <summary>设置任务的媒体模式与音频格式对应的格式选择器 / 展示标签。</summary>
+    private static void ApplyMode(DownloadTask task, MediaMode mode, string audioFormat)
+    {
+        task.MediaMode = mode;
+        if (mode != MediaMode.Audio)
+        {
+            task.AudioFormat = AudioFormats.Original;
+            var chosen = task.Formats.FirstOrDefault(f => f.IsBest) ?? task.Formats.FirstOrDefault();
+            task.FormatSelector = string.IsNullOrWhiteSpace(chosen?.Id) ? "best" : chosen!.Id;
+            task.FormatLabel = chosen?.Label ?? "最佳画质（自动）";
+            task.Extension = chosen?.Extension ?? "mp4";
+            task.VideoWidth = chosen?.Width ?? 0;
+            task.VideoHeight = chosen?.Height ?? 0;
+            task.EstimatedSizeBytes = chosen?.EstimatedSizeBytes;
+            return;
+        }
+
+        var fmt = AudioFormats.Normalize(audioFormat);
+        task.AudioFormat = fmt;
+        task.FormatSelector = "bestaudio/best";
+        task.FormatLabel = fmt switch
+        {
+            AudioFormats.Mp3 => "仅音频 · MP3（FFmpeg 转换）",
+            AudioFormats.M4a => "仅音频 · M4A（FFmpeg 转换）",
+            AudioFormats.Wav => "仅音频 · WAV（FFmpeg 转换）",
+            _ => "仅音频 · 原始最佳音频（保留原编码）"
+        };
+        task.Extension = fmt == AudioFormats.Original ? "m4a" : fmt;
+        task.VideoWidth = 0;
+        task.VideoHeight = 0;
+        task.EstimatedSizeBytes = null;
     }
 
     private static void ResetForNewAttempt(DownloadTask task, OnlineMediaInfo info, DateTimeOffset now)
@@ -196,6 +246,7 @@ public sealed class MediaDownloadService : IMediaDownloadService
         task.VideoWidth = chosen?.Width ?? 0;
         task.VideoHeight = chosen?.Height ?? 0;
         task.EstimatedSizeBytes = chosen?.EstimatedSizeBytes;
+        if (task.MediaMode == MediaMode.Audio) ApplyMode(task, MediaMode.Audio, task.AudioFormat);
 
         task.Status = DownloadStatus.Ready;
         task.ProgressPercent = 0;
@@ -241,6 +292,20 @@ public sealed class MediaDownloadService : IMediaDownloadService
         return task;
     }
 
+    public async Task<DownloadTask?> SetAudioFormatAsync(string taskId, string audioFormat, CancellationToken ct = default)
+    {
+        var task = await _store.GetTaskAsync(taskId, ct).ConfigureAwait(false);
+        if (task is null) return null;
+        if (task.Status == DownloadStatus.Completed || task.IsDownloading) return null;
+        var fmt = AudioFormats.Normalize(audioFormat);
+        if (task.MediaMode == MediaMode.Audio && AudioFormats.Normalize(task.AudioFormat) == fmt) return task;
+        ApplyMode(task, MediaMode.Audio, fmt);
+        task.UpdatedAt = DateTimeOffset.Now;
+        await _store.UpdateAsync(task, ct).ConfigureAwait(false);
+        Fire(task);
+        return task;
+    }
+
     public async Task SetThumbnailPathAsync(string taskId, string? thumbnailPath, CancellationToken ct = default)
     {
         var task = await _store.GetTaskAsync(taskId, ct).ConfigureAwait(false);
@@ -250,6 +315,12 @@ public sealed class MediaDownloadService : IMediaDownloadService
         task.UpdatedAt = DateTimeOffset.Now;
         await _store.UpdateAsync(task, ct).ConfigureAwait(false);
         Fire(task);
+    }
+
+    public async Task<DownloadTask?> GetTaskAsync(string taskId, CancellationToken ct = default)
+    {
+        try { return await _store.GetTaskAsync(taskId, ct).ConfigureAwait(false); }
+        catch (Exception ex) { _logger.Debug(ex, "读取下载任务失败 {Task}", taskId); return null; }
     }
 
     // ---------------- 单个下载 ----------------
@@ -313,7 +384,9 @@ public sealed class MediaDownloadService : IMediaDownloadService
                     TaskId = taskId,
                     Url = task.Url,
                     FormatSelector = task.FormatSelector,
-                    OutputDirectory = dir
+                    OutputDirectory = dir,
+                    MediaMode = task.MediaMode,
+                    AudioFormat = task.AudioFormat
                 }, progress, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -359,8 +432,8 @@ public sealed class MediaDownloadService : IMediaDownloadService
                     throw new OnlineMediaException(OnlineErrorKind.Unknown, "下载完成但文件无法被 FFprobe 识别，可能不完整，请重试。", ex.ToString(), ex);
                 }
 
-                if (probed is null || (probed.DurationMs <= 0 && probed.Width <= 0))
-                    throw new OnlineMediaException(OnlineErrorKind.Unknown, "下载的文件校验失败：未检测到有效的视频流，请重试。", "ffprobe returned empty media info");
+                if (probed is null || (probed.DurationMs <= 0 && probed.Width <= 0 && !probed.HasAudio))
+                    throw new OnlineMediaException(OnlineErrorKind.Unknown, "下载的文件校验失败：未检测到有效的媒体流，请重试。", "ffprobe returned empty media info");
             }
             catch (OperationCanceledException)
             {
@@ -452,7 +525,7 @@ public sealed class MediaDownloadService : IMediaDownloadService
         else if (task.TotalBytes is null && p.TotalBytes.HasValue) task.TotalBytes = p.TotalBytes;
         task.SpeedBps = p.SpeedBps;
         task.EtaSeconds = p.EtaSeconds;
-        if (p.Phase is "正在合并音视频…") task.ProgressPercent = 100;
+        if (p.Phase is "正在合并音视频…" or "正在转换音频…") task.ProgressPercent = 100;
         else task.ProgressPercent = double.IsNaN(p.Percent) ? task.ProgressPercent : Math.Clamp(p.Percent, 0, 100);
         task.UpdatedAt = DateTimeOffset.Now;
         Fire(task);
@@ -700,6 +773,16 @@ public sealed class MediaDownloadService : IMediaDownloadService
         if (probed is not null)
         {
             if (probed.DurationMs > 0) video.DurationMs = probed.DurationMs;
+            if (probed.IsAudioOnly)
+            {
+                // 仅音频素材：不保留任何视频流信息，粗剪页会走音频播放器与波形
+                video.VideoCodec = null;
+                video.Width = 0;
+                video.Height = 0;
+                video.AvgFps = 0;
+                video.NominalFps = 0;
+                video.IsVfr = false;
+            }
             if (!string.IsNullOrWhiteSpace(probed.VideoCodec)) video.VideoCodec = probed.VideoCodec;
             if (!string.IsNullOrWhiteSpace(probed.AudioCodec)) video.AudioCodec = probed.AudioCodec;
             if (probed.Width > 0) video.Width = probed.Width;

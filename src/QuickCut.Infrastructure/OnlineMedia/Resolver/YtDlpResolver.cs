@@ -120,6 +120,10 @@ public sealed class YtDlpResolver : IOnlineMediaResolver
         var outputDir = Path.GetFullPath(request.OutputDirectory);
         Directory.CreateDirectory(outputDir);
 
+        bool audioMode = request.MediaMode == MediaMode.Audio;
+        string selector = audioMode
+            ? "bestaudio/best"
+            : (string.IsNullOrWhiteSpace(request.FormatSelector) ? "best" : request.FormatSelector);
         var args = new List<string>
         {
             "--newline",
@@ -127,7 +131,7 @@ public sealed class YtDlpResolver : IOnlineMediaResolver
             "--no-playlist",
             "--continue",
             "--no-mtime",
-            "-f", string.IsNullOrWhiteSpace(request.FormatSelector) ? "best" : request.FormatSelector,
+            "-f", selector,
             "-P", outputDir,
             "-o", "video.%(ext)s",
             "--progress-template",
@@ -136,6 +140,19 @@ public sealed class YtDlpResolver : IOnlineMediaResolver
             "--retries", "3",
             "--fragment-retries", "5"
         };
+        if (audioMode)
+        {
+            // 仅音频模式：默认直接保留 yt-dlp 选出的最佳音频流（不重新编码）；选择 MP3 / M4A / WAV 时交给 FFmpeg 转换
+            var audioFormat = AudioFormats.Normalize(request.AudioFormat);
+            if (audioFormat != AudioFormats.Original)
+            {
+                args.Add("--extract-audio");
+                args.Add("--audio-format");
+                args.Add(audioFormat);
+                args.Add("--audio-quality");
+                args.Add("0");
+            }
+        }
         var ffDir = (_options.FfmpegDirectory ?? "").Trim();
         if (ffDir.Length > 0 && Directory.Exists(ffDir))
         {
@@ -187,6 +204,18 @@ public sealed class YtDlpResolver : IOnlineMediaResolver
                     double? speed = ParseDouble(parts[5]);
                     double? eta = ParseDouble(parts[6]);
                     if (status is "downloading" or "finished") Report(downloaded, total, speed, eta);
+                }
+                return;
+            }
+            if (line.Contains("[ExtractAudio]", StringComparison.Ordinal))
+            {
+                if (phase != "正在转换音频…")
+                {
+                    phase = "正在转换音频…";
+                    log.Information("yt-dlp 开始转换音频：任务 {Task}", request.TaskId);
+                    DownloadStatusSnapshot snap;
+                    lock (_gate) snap = _snapshot;
+                    Report(snap.DownloadedBytes, snap.TotalBytes, null, null);
                 }
                 return;
             }
@@ -360,7 +389,8 @@ public sealed class YtDlpResolver : IOnlineMediaResolver
             if (name.EndsWith(".temp", StringComparison.OrdinalIgnoreCase)) continue;
             if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
             var ext = Path.GetExtension(name).ToLowerInvariant();
-            if (ext is not (".mp4" or ".mkv" or ".webm" or ".mov" or ".flv" or ".ts" or ".m4v" or ".3gp" or ".avi" or ".m4a")) continue;
+            if (ext is not (".mp4" or ".mkv" or ".webm" or ".mov" or ".flv" or ".ts" or ".m4v" or ".3gp" or ".avi" or ".m4a"
+                or ".mp3" or ".wav" or ".opus" or ".flac" or ".aac" or ".ogg")) continue;
             try { candidates.Add((path, new FileInfo(path).Length)); } catch { /* 忽略 */ }
         }
         return candidates.OrderByDescending(c => c.Size).Select(c => c.Path).FirstOrDefault();
