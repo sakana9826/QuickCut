@@ -222,8 +222,8 @@ public sealed class ClipExportService : IClipExportService
                 ct.ThrowIfCancellationRequested();
 
                 // 7) 原子改名到正式文件（若此刻又冲突，继续追加后缀，绝不覆盖）
-                bool renamedAtMove = await MoveToFinalAsync(clip, tempPath, outputDir, ct);
-                tempFilesToClean.Remove(tempPath);
+                bool renamedAtMove = await MoveToFinalAsync(clip, tempPath!, outputDir, ct);
+                tempFilesToClean.Remove(tempPath!);
                 tempPath = null;
 
                 clip.ExportStatus = ClipExportStatus.Exported;
