@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using QuickCut.App.Infrastructure;
@@ -360,7 +360,7 @@ public sealed class MainViewModel : ObservableObject
         if (!_ffmpegResult.Success)
         {
             Home.SetError("FFmpeg / FFprobe 不可用：" + _ffmpegResult.ErrorMessage + " 请先在「设置」中指定路径并检测。");
-            await ShowSettingsAsync();
+            await OpenSettingsDrawerAsync();
             return;
         }
 
@@ -468,7 +468,7 @@ public sealed class MainViewModel : ObservableObject
         if (!_ffmpegResult.Success)
         {
             Online.SetStatus("FFmpeg / FFprobe 不可用：" + _ffmpegResult.ErrorMessage + " 请先在「设置」中指定路径并检测。", true);
-            await ShowSettingsAsync();
+            await OpenSettingsDrawerAsync();
             return;
         }
 
@@ -673,11 +673,11 @@ public sealed class MainViewModel : ObservableObject
     // ================= 统一任务列表：新建 / 继续 / 放弃 / 删除 =================
 
     /// <summary>唯一的主要任务创建入口：两步式弹窗，先选来源再填对应配置。</summary>
-    public async Task NewTaskAsync()
+    public async Task NewTaskAsync(string? source = null)
     {
         if (IsBusy) return;
         Home.ClearError();
-        var vm = new NewTaskDialogViewModel(this, _dialogs, _scanner, _resolver);
+        var vm = new NewTaskDialogViewModel(this, _dialogs, _scanner, _resolver, source);
         _dialogs.ShowNewTask(vm);
         await RefreshHomeAsync();
     }
@@ -848,7 +848,7 @@ public sealed class MainViewModel : ObservableObject
         if (!_ffmpegResult.Success)
         {
             Home.SetError("FFmpeg / FFprobe 不可用：" + _ffmpegResult.ErrorMessage + " 请先在「设置」中指定路径并检测。");
-            await ShowSettingsAsync();
+            await OpenSettingsDrawerAsync();
             return;
         }
 

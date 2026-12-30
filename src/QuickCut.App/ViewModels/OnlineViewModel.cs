@@ -88,7 +88,7 @@ public sealed class OnlineViewModel : ObservableObject
         CleanupCacheCommand = new AsyncRelayCommand(CleanupCacheAsync, () => !IsCleaningCache && !IsBatchDownloading, ex => SetStatus("清理缓存失败：" + ex.Message, true));
         RefreshCacheCommand = new AsyncRelayCommand(RefreshCacheUsageAsync);
         BrowseOutputCommand = new RelayCommand(BrowseOutput);
-        OpenSettingsCommand = new AsyncRelayCommand(() => _owner.ShowSettingsAsync(), onError: ex => SetStatus("打开设置失败：" + ex.Message, true));
+        OpenSettingsCommand = new AsyncRelayCommand(() => _owner.OpenSettingsDrawerAsync(), onError: ex => SetStatus("打开设置失败：" + ex.Message, true));
         SelectCommand = new RelayCommand<OnlineItemViewModel>(item => { if (item is not null) SelectedItem = item; });
         BackCommand = new RelayCommand(() => _owner.NavigateHome());
         SetModeCommand = new RelayCommand<string>(mode => IsAudioMode = string.Equals(mode, "audio", StringComparison.OrdinalIgnoreCase));

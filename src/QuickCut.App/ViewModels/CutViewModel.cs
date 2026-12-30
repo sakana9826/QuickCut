@@ -103,7 +103,7 @@ public sealed class CutViewModel : ObservableObject
         _playback.PlaybackError += (_, msg) => _dispatcher.BeginInvoke(new Action(() => SetStatus(msg, StatusTone.Error)));
 
         BackCommand = new RelayCommand(() => _owner.NavigateHome());
-        OpenSettingsCommand = new AsyncRelayCommand(() => _owner.ShowSettingsAsync(), onError: ex => SetStatus("打开设置失败：" + ex.Message, StatusTone.Error));
+        OpenSettingsCommand = new AsyncRelayCommand(() => _owner.OpenSettingsDrawerAsync(), onError: ex => SetStatus("打开设置失败：" + ex.Message, StatusTone.Error));
         OpenTagManagerCommand = new AsyncRelayCommand(OpenTagManagerAsync, onError: ex => SetStatus("打开标签管理失败：" + ex.Message, StatusTone.Error));
         PlayPauseCommand = new AsyncRelayCommand(TogglePlayAsync, () => CanControl, onError: OnCommandError);
         StepBackCommand = new AsyncRelayCommand(() => StepAsync(-1), () => CanControl, OnCommandError);
@@ -765,7 +765,7 @@ public sealed class CutViewModel : ObservableObject
     {
         bool wasPlaying = _playback.IsPlaying;
         if (wasPlaying) _playback.Pause();
-        await _owner.ShowTagManagerAsync();
+        await _owner.OpenTagManagerDrawerAsync();
     }
 
     private void RebuildVideoRows()

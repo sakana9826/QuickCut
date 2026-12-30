@@ -25,6 +25,7 @@ public sealed class HomeViewModel : ObservableObject
     private string _filter = "all";
     private int _selectedSortIndex;
     private bool _isBusy;
+    private bool _isNewTaskMenuOpen;
     private string _errorMessage = "";
     private string _recoveryNotice = "";
     private List<TaskBoardItem> _items = new();
@@ -47,12 +48,14 @@ public sealed class HomeViewModel : ObservableObject
         BrowseInputCommand = new RelayCommand(BrowseInput);
         BrowseOutputCommand = new RelayCommand(BrowseOutput);
         StartCommand = new AsyncRelayCommand(() => _owner.StartCutAsync(), () => !IsBusy, ex => SetError("无法开始：" + ex.Message));
-        OpenSettingsCommand = new AsyncRelayCommand(() => _owner.ShowSettingsAsync(), onError: ex => SetError("打开设置失败：" + ex.Message));
+        OpenSettingsCommand = new AsyncRelayCommand(() => _owner.OpenSettingsDrawerAsync(), onError: ex => SetError("打开设置失败：" + ex.Message));
         OnlineEntryCommand = new AsyncRelayCommand(() => _owner.NavigateOnlineAsync(), () => !IsBusy, ex => SetError("无法打开在线视频：" + ex.Message));
         LocalEntryCommand = new AsyncRelayCommand(() => _owner.NewLocalTaskAsync(), () => !IsBusy, ex => SetError("无法新建本地任务：" + ex.Message));
         NewLocalTaskCommand = new AsyncRelayCommand(() => _owner.NewLocalTaskAsync(), () => !IsBusy, ex => SetError("无法新建本地任务：" + ex.Message));
-        NewTaskCommand = new AsyncRelayCommand(() => _owner.NewTaskAsync(), () => !IsBusy, ex => SetError("无法新建任务：" + ex.Message));
-        OpenTagManagerCommand = new AsyncRelayCommand(() => _owner.ShowTagManagerAsync(), onError: ex => SetError("打开标签管理失败：" + ex.Message));
+        NewTaskCommand = new RelayCommand(() => IsNewTaskMenuOpen = true);
+        NewLocalTaskWizardCommand = new AsyncRelayCommand(() => StartNewTaskWizard("local"), () => !IsBusy, ex => SetError("无法新建本地任务：" + ex.Message));
+        NewOnlineTaskWizardCommand = new AsyncRelayCommand(() => StartNewTaskWizard("online"), () => !IsBusy, ex => SetError("无法新建在线任务：" + ex.Message));
+        OpenTagManagerCommand = new AsyncRelayCommand(() => _owner.OpenTagManagerDrawerAsync(), onError: ex => SetError("打开标签管理失败：" + ex.Message));
         RefreshFfmpegCommand = new AsyncRelayCommand(() => _owner.RedetectFfmpegAsync(), onError: ex => _owner.Home.SetFfmpegStatus("检测失败：" + ex.Message, false));
         RefreshCommand = new AsyncRelayCommand(() => _owner.RefreshHomeAsync(), onError: ex => SetError("刷新任务列表失败：" + ex.Message));
         ContinueTaskCommand = new AsyncRelayCommand<TaskCardViewModel>(c => c is null ? Task.CompletedTask : _owner.ContinueTaskAsync(c), c => c is not null && !IsBusy, ex => SetError("无法继续任务：" + ex.Message));
@@ -183,6 +186,18 @@ public sealed class HomeViewModel : ObservableObject
         set { if (SetProperty(ref _recursive, value)) ClearError(); }
     }
 
+    public bool IsNewTaskMenuOpen
+    {
+        get => _isNewTaskMenuOpen;
+        set => SetProperty(ref _isNewTaskMenuOpen, value);
+    }
+
+    private async Task StartNewTaskWizard(string source)
+    {
+        IsNewTaskMenuOpen = false;
+        await _owner.NewTaskAsync(source);
+    }
+
     public RelayCommand BrowseInputCommand { get; }
     public RelayCommand BrowseOutputCommand { get; }
     public AsyncRelayCommand StartCommand { get; }
@@ -190,7 +205,9 @@ public sealed class HomeViewModel : ObservableObject
     public AsyncRelayCommand OnlineEntryCommand { get; }
     public AsyncRelayCommand LocalEntryCommand { get; }
     public AsyncRelayCommand NewLocalTaskCommand { get; }
-    public AsyncRelayCommand NewTaskCommand { get; }
+    public RelayCommand NewTaskCommand { get; }
+    public AsyncRelayCommand NewLocalTaskWizardCommand { get; }
+    public AsyncRelayCommand NewOnlineTaskWizardCommand { get; }
     public AsyncRelayCommand OpenTagManagerCommand { get; }
     public AsyncRelayCommand RefreshFfmpegCommand { get; }
     public AsyncRelayCommand RefreshCommand { get; }

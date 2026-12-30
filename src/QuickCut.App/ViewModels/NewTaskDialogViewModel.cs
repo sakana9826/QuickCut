@@ -51,7 +51,8 @@ public sealed class NewTaskDialogViewModel : ObservableObject
         MainViewModel owner,
         IDialogService dialogs,
         VideoScanner scanner,
-        IOnlineMediaResolver resolver)
+        IOnlineMediaResolver resolver,
+        string? initialSource = null)
     {
         _owner = owner;
         _dialogs = dialogs;
@@ -81,6 +82,11 @@ public sealed class NewTaskDialogViewModel : ObservableObject
         ParseOnlineCommand = new AsyncRelayCommand(ParseOnlineAsync, () => !IsBusy, ex => SetStatus("解析失败：" + ex.Message, true));
         CreateCommand = new AsyncRelayCommand(CreateAsync, () => !IsBusy && CanCreate, ex => SetStatus("创建任务失败：" + ex.Message, true));
         SetModeCommand = new RelayCommand<string>(mode => IsAudioMode = string.Equals(mode, "audio", StringComparison.OrdinalIgnoreCase));
+
+        if (string.Equals(initialSource, "local", StringComparison.OrdinalIgnoreCase))
+            ChooseSource("local");
+        else if (string.Equals(initialSource, "online", StringComparison.OrdinalIgnoreCase))
+            ChooseSource("online");
     }
 
     // ===== 步骤与来源 =====
@@ -107,12 +113,14 @@ public sealed class NewTaskDialogViewModel : ObservableObject
     public bool IsLocalSource => _source == "local";
     public bool IsOnlineSource => _source == "online";
 
-    public string StepTitle => IsStep1 ? "新建任务" : (IsLocalSource ? "新建本地视频任务" : "新建在线视频任务");
+    public string StepTitle => IsStep1 ? "新建任务" : (IsLocalSource ? "新建本地视频任务" : (IsAudioMode ? "新建在线音频任务" : "新建在线视频任务"));
     public string StepSubtitle => IsStep1
         ? "先选择任务来源；所有任务都会统一出现在首页任务列表中"
         : (IsLocalSource
             ? "选择输入与输出文件夹并扫描视频，确认后创建任务"
-            : "粘贴链接解析视频信息，选择视频或仅音频模式及对应配置");
+            : (IsAudioMode
+                ? "粘贴链接解析音频信息，选择音频格式后创建仅音频任务"
+                : "粘贴链接解析视频信息，选择视频或仅音频模式及对应配置"));
 
     private void ChooseSource(string source)
     {
@@ -227,6 +235,8 @@ public sealed class NewTaskDialogViewModel : ObservableObject
             if (!SetProperty(ref _isAudioMode, value)) return;
             OnPropertyChanged(nameof(IsVideoMode));
             OnPropertyChanged(nameof(ModeHint));
+            OnPropertyChanged(nameof(StepTitle));
+            OnPropertyChanged(nameof(StepSubtitle));
             OnPropertyChanged(nameof(CanCreate));
         }
     }

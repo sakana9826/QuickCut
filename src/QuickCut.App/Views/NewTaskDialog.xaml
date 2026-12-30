@@ -45,9 +45,9 @@
                     <StackPanel Visibility="{Binding IsStep1, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="1. 选择任务来源" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,12" />
                         <UniformGrid Columns="2" Rows="1">
-                            <Button Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" Padding="0"
+                            <Button Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" Padding="0" Height="188"
                                     Command="{Binding ChooseLocalCommand}" ToolTip="选择本地文件夹，扫描视频后创建任务">
-                                <StackPanel Margin="18,22">
+                                <StackPanel Margin="18,18">
                                     <Border Width="44" Height="44" CornerRadius="12" Background="{DynamicResource AccentSoftBrush}"
                                             BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1" HorizontalAlignment="Left">
                                         <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="20" Foreground="{DynamicResource AccentHoverBrush}"
@@ -58,9 +58,9 @@
                                                FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,8,0,0" TextWrapping="Wrap" LineHeight="19" />
                                 </StackPanel>
                             </Button>
-                            <Button Style="{StaticResource SecondaryButtonStyle}" Margin="10,0,0,0" Padding="0"
+                            <Button Style="{StaticResource SecondaryButtonStyle}" Margin="10,0,0,0" Padding="0" Height="188"
                                     Command="{Binding ChooseOnlineCommand}" ToolTip="粘贴视频链接，解析后选择视频或仅音频模式">
-                                <StackPanel Margin="18,22">
+                                <StackPanel Margin="18,18">
                                     <Border Width="44" Height="44" CornerRadius="12" Background="{DynamicResource InfoSoftBrush}"
                                             BorderBrush="{DynamicResource InfoBrush}" BorderThickness="1" HorizontalAlignment="Left">
                                         <TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="20" Foreground="{DynamicResource InfoBrush}"
@@ -185,9 +185,31 @@
 
             <!-- 状态提示 -->
             <Border Grid.Row="2" Margin="24,0,24,6" Padding="10,8" CornerRadius="8"
-                    Background="{DynamicResource DangerSoftBrush}" BorderBrush="{DynamicResource DangerBorderBrush}" BorderThickness="1"
-                    Visibility="{Binding HasStatus, Converter={StaticResource BoolToVis}}">
-                <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
+                    BorderThickness="1" Visibility="{Binding HasStatus, Converter={StaticResource BoolToVis}}">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="{DynamicResource DangerSoftBrush}" />
+                        <Setter Property="BorderBrush" Value="{DynamicResource DangerBorderBrush}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding StatusIsError}" Value="False">
+                                <Setter Property="Background" Value="{DynamicResource SuccessSoftBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <TextBlock Text="{Binding StatusMessage}" FontSize="12" TextWrapping="Wrap">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding StatusIsError}" Value="False">
+                                    <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </Border>
 
             <!-- 底部操作 -->

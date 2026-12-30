@@ -15,7 +15,7 @@
             <!-- 主体 -->
             <Grid Grid.Row="0" Margin="16,12,16,10">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="310" />
+                    <ColumnDefinition Width="336" />
                     <ColumnDefinition Width="10" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -106,12 +106,12 @@
                                           ToolTip="勾选后，选择该标签时会把它的名字加入片段文件名" />
                             </Grid>
                             <TextBlock Text="{Binding UsageSummary}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,8,0,0" TextWrapping="Wrap" />
-                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                <Button Style="{StaticResource PrimaryButtonStyle}" Height="34" Padding="14,0" FontSize="12.5" Content="保存修改" Command="{Binding SaveEditCommand}" />
-                                <Button Style="{StaticResource SecondaryButtonStyle}" Height="34" Padding="10,0" FontSize="12" Content="上移" Margin="8,0,0,0" Command="{Binding MoveUpCommand}" ToolTip="在列表与确认窗口中上移" />
-                                <Button Style="{StaticResource SecondaryButtonStyle}" Height="34" Padding="10,0" FontSize="12" Content="下移" Margin="6,0,0,0" Command="{Binding MoveDownCommand}" ToolTip="下移" />
-                                <Button Style="{StaticResource DangerButtonStyle}" Height="34" Padding="10,0" FontSize="12" Content="删除标签" Margin="6,0,0,0" Command="{Binding DeleteTagCommand}" />
-                            </StackPanel>
+                            <WrapPanel Margin="0,10,0,0">
+                                <Button Style="{StaticResource PrimaryButtonStyle}" Height="34" Padding="12,0" FontSize="12.5" Content="保存修改" Command="{Binding SaveEditCommand}" />
+                                <Button Style="{StaticResource SecondaryButtonStyle}" Height="34" Padding="8,0" FontSize="12" Content="上移" Margin="6,0,0,0" Command="{Binding MoveUpCommand}" ToolTip="在列表与确认窗口中上移" />
+                                <Button Style="{StaticResource SecondaryButtonStyle}" Height="34" Padding="8,0" FontSize="12" Content="下移" Margin="6,0,0,0" Command="{Binding MoveDownCommand}" ToolTip="下移" />
+                                <Button Style="{StaticResource DangerButtonStyle}" Height="34" Padding="8,0" FontSize="12" Content="删除标签" Margin="6,0,0,0" Command="{Binding DeleteTagCommand}" />
+                            </WrapPanel>
                         </StackPanel>
                     </Border>
 

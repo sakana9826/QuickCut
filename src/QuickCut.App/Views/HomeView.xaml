@@ -80,15 +80,60 @@
                         <TextBlock Text="{Binding ScopeTitle}" FontSize="28" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
                         <TextBlock Text="{Binding ScopeSubtitle}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="1,6,0,0" />
                     </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Style="{StaticResource PrimaryButtonStyle}" Height="42" Padding="20,0" Command="{Binding NewTaskCommand}"
-                                ToolTip="统一新建任务入口：先选择本地视频或在线视频，再按来源填写配置">
+                    <!-- 唯一新建任务入口：悬停或点击展开下拉菜单选择任务来源 -->
+                    <Grid x:Name="NewTaskMenu" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right"
+                          MouseEnter="NewTaskMenu_MouseEnter" MouseLeave="NewTaskMenu_MouseLeave">
+                        <Button x:Name="NewTaskButton" Style="{StaticResource PrimaryButtonStyle}" Height="42" Padding="18,0" Command="{Binding NewTaskCommand}"
+                                ToolTip="悬停或点击选择任务来源（本地视频 / 在线视频）">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="＋" FontSize="17" FontWeight="Bold" VerticalAlignment="Center" />
+                                <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
                                 <TextBlock Text="新建任务" Margin="8,0,0,0" FontSize="13.5" VerticalAlignment="Center" />
+                                <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" Margin="8,0,0,0" Opacity="0.85" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                    </StackPanel>
+                        <Popup x:Name="NewTaskPopup" PlacementTarget="{Binding ElementName=NewTaskButton}" Placement="Custom"
+                               CustomPopupPlacementCallback="NewTaskPopup_PlacementCallback" StaysOpen="True" AllowsTransparency="True"
+                               IsOpen="{Binding IsNewTaskMenuOpen, Mode=TwoWay}">
+                            <Border Width="268" CornerRadius="12" Padding="6"
+                                    Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
+                                    MouseEnter="NewTaskPopup_MouseEnter" MouseLeave="NewTaskPopup_MouseLeave">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.35" Color="Black" />
+                                </Border.Effect>
+                                <StackPanel>
+                                    <TextBlock Text="选择任务来源" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="10,8,10,6" />
+                                    <Button Style="{StaticResource GhostButtonStyle}" Height="Auto" Padding="0" HorizontalContentAlignment="Stretch"
+                                            Command="{Binding NewLocalTaskWizardCommand}" ToolTip="选择本地文件夹，扫描视频后创建任务">
+                                        <StackPanel Orientation="Horizontal" Margin="8,8">
+                                            <Border Width="34" Height="34" CornerRadius="9" Background="{DynamicResource AccentSoftBrush}"
+                                                    BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1">
+                                                <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                                                           Foreground="{DynamicResource AccentHoverBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock Text="本地视频" FontSize="13.5" FontWeight="SemiBold" />
+                                                <TextBlock Text="选择文件夹，扫描视频后创建" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource GhostButtonStyle}" Height="Auto" Padding="0" HorizontalContentAlignment="Stretch"
+                                            Command="{Binding NewOnlineTaskWizardCommand}" ToolTip="粘贴视频链接，解析后选择视频或仅音频模式">
+                                        <StackPanel Orientation="Horizontal" Margin="8,8">
+                                            <Border Width="34" Height="34" CornerRadius="9" Background="{DynamicResource InfoSoftBrush}"
+                                                    BorderBrush="{DynamicResource InfoBrush}" BorderThickness="1">
+                                                <TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                                                           Foreground="{DynamicResource InfoBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock Text="在线视频" FontSize="13.5" FontWeight="SemiBold" />
+                                                <TextBlock Text="粘贴链接，支持视频 / 仅音频模式" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </Border>
+                        </Popup>
+                    </Grid>
                 </Grid>
 
                 <!-- 中断恢复提示 -->

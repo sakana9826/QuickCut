@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -305,6 +306,7 @@ public sealed class AutomationRunner
                 case "online": await RunOnlineAsync(); break;
                 case "settings_online": await RunSettingsOnlineAsync(); break;
                 case "online_recover": await RunOnlineRecoverAsync(); break;
+                case "ui_v13": await RunUiV13Async(); break;
                 default: Check(false, "未知场景：" + _scenario); break;
             }
         }
@@ -1462,5 +1464,134 @@ public sealed class AutomationRunner
         Check(cut.CurrentTimeMs > pos0 + 400 || cut.CurrentTimeMs >= cut.DurationMs - 50, $"恢复后播放继续前进：{pos0} → {cut.CurrentTimeMs}");
         await cut.DeactivateAsync();
         Check(!cut.IsPlaying, "停用粗剪页后播放已停止");
+    }
+
+    // =====================================================================
+    // 场景 9：v1.3 信息架构交互回归（抽屉不闪现、悬停下拉菜单、弹窗按钮可见）
+    // =====================================================================
+    private static T? FindVisualByName<T>(DependencyObject root, string name) where T : FrameworkElement
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T fe && fe.Name == name) return fe;
+            var nested = FindVisualByName<T>(child, name);
+            if (nested is not null) return nested;
+        }
+        return null;
+    }
+
+    private static List<Button> CollectButtons(DependencyObject root)
+    {
+        var list = new List<Button>();
+        void Walk(DependencyObject d)
+        {
+            int count = VisualTreeHelper.GetChildrenCount(d);
+            for (int i = 0; i < count; i++)
+            {
+                var child = VisualTreeHelper.GetChild(d, i);
+                if (child is Button b) list.Add(b);
+                Walk(child);
+            }
+        }
+        Walk(root);
+        return list;
+    }
+
+    private async Task RunUiV13Async()
+    {
+        Check(ReferenceEquals(_vm.CurrentPage, _vm.Home), "启动后当前页面为首页（全部任务）");
+        Check(!_vm.IsDrawerOpen, "启动后抽屉关闭");
+        await ShotAsync("uiv13_01_home");
+
+        // 1) 设置抽屉：滑入后必须稳定停留在屏内，不闪回
+        await FireAsync(() => _vm.OpenSettingsDrawerCommand.Execute(null));
+        bool settingsOpened = await WaitUntilAsync(() => _vm.DrawerMode == AppDrawerMode.Settings, 4000, "打开设置抽屉");
+        if (!settingsOpened) return;
+        var drawerTt = (TranslateTransform)_window.DrawerPanel.RenderTransform;
+        Check(_window.DrawerPanel.Visibility == Visibility.Visible && _window.DrawerOverlay.Visibility == Visibility.Visible,
+            "设置抽屉与遮罩可见");
+        await WaitUntilAsync(() => Math.Abs(drawerTt.X) < 1, 2500, "设置抽屉滑入动画完成");
+        Check(Math.Abs(drawerTt.X) < 1, $"设置抽屉动画结束后停在屏内（X={drawerTt.X:0.#}）");
+        await ShotAsync("uiv13_02_settings_drawer");
+        await Task.Delay(600);
+        Check(Math.Abs(drawerTt.X) < 1 && _window.DrawerPanel.Visibility == Visibility.Visible,
+            $"设置抽屉未闪现/未闪回（延迟 600ms 后 X={drawerTt.X:0.#}）");
+        Check(ReferenceEquals(_vm.CurrentPage, _vm.Home), "打开设置抽屉不切换当前页面");
+
+        await FireAsync(() => _vm.CloseDrawerCommand.Execute(null));
+        bool closed = await WaitUntilAsync(() => !_vm.IsDrawerOpen && _window.DrawerPanel.Visibility == Visibility.Collapsed, 3000, "关闭设置抽屉");
+        Check(closed, "设置抽屉关闭后隐藏");
+
+        // 2) 标签管理抽屉
+        await FireAsync(() => _vm.OpenTagManagerDrawerCommand.Execute(null));
+        bool tagsOpened = await WaitUntilAsync(() => _vm.DrawerMode == AppDrawerMode.Tags, 4000, "打开标签管理抽屉");
+        if (!tagsOpened) return;
+        await Task.Delay(420);
+        Check(_window.DrawerPanel.Visibility == Visibility.Visible && Math.Abs(drawerTt.X) < 1,
+            $"标签管理抽屉稳定停留在屏内（X={drawerTt.X:0.#}）");
+        await ShotAsync("uiv13_03_tags_drawer");
+        await Task.Delay(600);
+        Check(Math.Abs(drawerTt.X) < 1 && _window.DrawerPanel.Visibility == Visibility.Visible,
+            "标签管理抽屉未闪现/未闪回");
+        Check(ReferenceEquals(_vm.CurrentPage, _vm.Home), "打开标签抽屉不切换当前页面");
+
+        // Esc 关闭抽屉（合成键盘注入偶发被 Windows 吞掉首次按键，最多重试 3 次）
+        for (int attempt = 0; attempt < 3 && _vm.IsDrawerOpen; attempt++)
+        {
+            Key(VK_ESCAPE);
+            await Task.Delay(450);
+        }
+        closed = await WaitUntilAsync(() => !_vm.IsDrawerOpen && _window.DrawerPanel.Visibility == Visibility.Collapsed, 3000, "Esc 关闭标签抽屉");
+        Check(closed, "Esc 可关闭抽屉");
+
+        // 3) 新建任务悬停下拉菜单
+        var homeView = FindVisualChild<HomeView>(_window);
+        var menu = FindVisualByName<Grid>(_window, "NewTaskMenu");
+        var popup = FindVisualByName<Popup>(_window, "NewTaskPopup");
+        Check(homeView is not null && menu is not null && popup is not null, "找到新建任务入口与下拉 Popup");
+        if (menu is null || popup is null) return;
+
+        menu.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = Mouse.MouseEnterEvent });
+        await Task.Delay(180);
+        Check(popup.IsOpen && _vm.Home.IsNewTaskMenuOpen, "鼠标移入新建任务按钮后下拉菜单展开");
+        var popupButtons = popup.Child is null ? new List<Button>() : CollectButtons(popup.Child);
+        Check(popupButtons.Count == 2, $"下拉菜单有两个来源选项（实际 {popupButtons.Count}）");
+        Check(popupButtons.All(b => b.ActualHeight >= 50), "下拉菜单项高度足够、内容不被裁切：" +
+            string.Join(" / ", popupButtons.Select(b => $"{b.ActualHeight:0}x{b.ActualWidth:0}")));
+        await ShotAsync("uiv13_04_new_task_popup");
+
+        // 4) 从下拉菜单选择在线视频 → 直接进入在线第二步
+        await FireAsync(() => _vm.Home.NewOnlineTaskWizardCommand.Execute(null));
+        var onlineDlg = await WaitForWindowAsync<NewTaskDialog>(5000);
+        Check(onlineDlg is not null, "选择在线视频后打开新建任务弹窗");
+        if (onlineDlg is null) return;
+        var onlineVm = (NewTaskDialogViewModel)onlineDlg.DataContext;
+        Check(onlineVm.IsStep2Online && !onlineVm.IsStep1, "直接进入在线视频配置（跳过来源选择第一步）");
+        await ShotAsync(onlineDlg, "uiv13_05_online_step2");
+        await FireAsync(() => onlineVm.CancelCommand.Execute(null));
+        await WaitUntilAsync(() => !onlineDlg.IsVisible, 3000, "关闭在线新建弹窗");
+
+        // 5) 第一步来源选择按钮可见、高度充足
+        await FireAsync(() => { _ = _vm.NewTaskAsync(); });
+        var step1Dlg = await WaitForWindowAsync<NewTaskDialog>(5000);
+        Check(step1Dlg is not null, "新建任务弹窗可打开");
+        if (step1Dlg is null) return;
+        var step1Vm = (NewTaskDialogViewModel)step1Dlg.DataContext;
+        Check(step1Vm.IsStep1, "默认展示第一步：选择任务来源");
+        await Task.Delay(200);
+        var sourceButtons = CollectButtons(step1Dlg).Where(b => b.Command == step1Vm.ChooseLocalCommand || b.Command == step1Vm.ChooseOnlineCommand).ToList();
+        Check(sourceButtons.Count == 2, $"第一步有两个来源按钮（实际 {sourceButtons.Count}）");
+        Check(sourceButtons.All(b => b.ActualHeight >= 150), "来源按钮高度充足、文字不隐形：" +
+            string.Join(" / ", sourceButtons.Select(b => $"{b.ActualHeight:0}x{b.ActualWidth:0}")));
+        await ShotAsync(step1Dlg, "uiv13_06_step1_sources");
+        await FireAsync(() => step1Vm.ChooseLocalCommand.Execute(null));
+        await Task.Delay(200);
+        Check(step1Vm.IsStep2Local, "选择本地视频后进入本地文件夹配置");
+        await ShotAsync(step1Dlg, "uiv13_07_local_step2");
+        await FireAsync(() => step1Vm.CancelCommand.Execute(null));
+        await WaitUntilAsync(() => !step1Dlg.IsVisible, 3000, "关闭本地新建弹窗");
+        Check(_vm.Home.IsNewTaskMenuOpen == false, "关闭弹窗后下拉菜单状态复位");
     }
 }

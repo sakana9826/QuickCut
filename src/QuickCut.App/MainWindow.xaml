@@ -62,10 +62,10 @@
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
         </Style>
 
-        <!-- 右侧抽屉滑入 / 滑出动画 -->
+        <!-- 右侧抽屉滑入 / 滑出动画：HoldEnd 保持终态，避免动画结束后回到基值导致抽屉闪现 -->
         <Storyboard x:Key="DrawerSlideIn">
             <DoubleAnimation Storyboard.TargetName="DrawerPanel" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
-                             From="700" To="0" Duration="0:0:0.22" FillBehavior="Stop">
+                             From="700" To="0" Duration="0:0:0.22" FillBehavior="HoldEnd">
                 <DoubleAnimation.EasingFunction>
                     <CubicEase EasingMode="EaseOut" />
                 </DoubleAnimation.EasingFunction>
@@ -73,7 +73,7 @@
         </Storyboard>
         <Storyboard x:Key="DrawerSlideOut">
             <DoubleAnimation Storyboard.TargetName="DrawerPanel" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
-                             From="0" To="700" Duration="0:0:0.18" FillBehavior="Stop">
+                             From="0" To="700" Duration="0:0:0.18" FillBehavior="HoldEnd">
                 <DoubleAnimation.EasingFunction>
                     <CubicEase EasingMode="EaseIn" />
                 </DoubleAnimation.EasingFunction>

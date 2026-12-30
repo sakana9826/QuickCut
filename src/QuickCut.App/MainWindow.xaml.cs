@@ -51,17 +51,29 @@ public partial class MainWindow : Window
     {
         var mode = _vm.DrawerMode;
         if (mode == _shownDrawer) return;
-        _activeDrawerStoryboard?.Stop(this);
+        var tt = (TranslateTransform)DrawerPanel.RenderTransform;
+
+        // 先设置“当前应停留在的位置”作为基值，再停掉上一段 HoldEnd 动画，避免停止瞬间跳变
+        if (_activeDrawerStoryboard is not null)
+        {
+            tt.X = mode == AppDrawerMode.None ? 0 : 700;
+            _activeDrawerStoryboard.Stop(this);
+            _activeDrawerStoryboard = null;
+        }
         _shownDrawer = mode;
 
         if (mode == AppDrawerMode.None)
         {
             DrawerOverlay.Visibility = Visibility.Collapsed;
+            tt.X = 0;
             var outSb = ((Storyboard)FindResource("DrawerSlideOut")).Clone();
             _activeDrawerStoryboard = outSb;
             outSb.Completed += (_, _) =>
             {
                 if (_vm.IsDrawerOpen) return;
+                tt.X = 700;
+                outSb.Stop(this);
+                if (ReferenceEquals(_activeDrawerStoryboard, outSb)) _activeDrawerStoryboard = null;
                 DrawerPanel.Visibility = Visibility.Collapsed;
                 DrawerHost.Content = null;
             };
@@ -78,9 +90,9 @@ public partial class MainWindow : Window
         DrawerHost.Content = settings
             ? new SettingsPanel { DataContext = _vm.SettingsDrawerViewModel }
             : new TagManagerPanel { DataContext = _vm.TagsDrawerViewModel };
+        tt.X = 700;
         DrawerOverlay.Visibility = Visibility.Visible;
         DrawerPanel.Visibility = Visibility.Visible;
-        ((TranslateTransform)DrawerPanel.RenderTransform).X = 700;
 
         var inSb = ((Storyboard)FindResource("DrawerSlideIn")).Clone();
         _activeDrawerStoryboard = inSb;
