@@ -9,6 +9,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using QuickCut.App.Controls;
 using QuickCut.App.ViewModels;
 using QuickCut.App.Views;
 using QuickCut.Core.Models;
@@ -319,6 +320,7 @@ public sealed class AutomationRunner
                 case "online_recover": await RunOnlineRecoverAsync(); break;
                 case "ui_v13": await RunUiV13Async(); break;
                 case "ui_v131": await RunUiV131Async(); break;
+                case "ui_v133": await RunUiV133Async(); break;
                 default: Check(false, "未知场景：" + _scenario); break;
             }
         }
@@ -1730,5 +1732,81 @@ public sealed class AutomationRunner
         Check(!Application.Current.Windows.OfType<MessageWindow>().Any(w => w.IsVisible), "全程无多余确认弹窗");
         long rbAfter3 = RecycleBinItemCount(driveRoot);
         Check(rbAfter3 > rbAfter2, $"第三个视频同样进入回收站（{rbAfter2} → {rbAfter3}）");
+    }
+
+    // =====================================================================
+    // 场景 11：v1.3.3 体验优化（平滑进度条、去掉放弃按钮、FFmpeg 路径预填、一键获取 Cookie）
+    // =====================================================================
+    private static string CollectText(DependencyObject root)
+    {
+        var sb = new StringBuilder();
+        void Walk(DependencyObject d)
+        {
+            if (d is TextBlock tb) sb.Append(tb.Text).Append('|');
+            if (d is ContentControl cc && cc.Content is string s) sb.Append(s).Append('|');
+            int count = VisualTreeHelper.GetChildrenCount(d);
+            for (int i = 0; i < count; i++) Walk(VisualTreeHelper.GetChild(d, i));
+        }
+        Walk(root);
+        return sb.ToString();
+    }
+
+    private async Task RunUiV133Async()
+    {
+        // 若提供测试用 yt-dlp，则让「从浏览器获取 Cookie」走真实探测
+        string? testYtDlp = Environment.GetEnvironmentVariable("QUICKCUT_ONLINE_YTDLP") ?? Environment.GetEnvironmentVariable("QUICKCUT_TEST_YTDLP");
+        if (!string.IsNullOrWhiteSpace(testYtDlp) && File.Exists(testYtDlp))
+        {
+            _vm.Settings.YtDlpPath = testYtDlp;
+            _vm.ApplyOnlineTools();
+        }
+
+        // 1) 设置抽屉：FFmpeg / FFprobe 路径已预填；一键获取 Cookie 按钮可执行
+        await FireAsync(() => _vm.OpenSettingsDrawerCommand.Execute(null));
+        bool opened = await WaitUntilAsync(() => _vm.DrawerMode == AppDrawerMode.Settings && _vm.SettingsDrawerViewModel is not null, 4000, "打开设置抽屉");
+        if (!opened) return;
+        var svm = _vm.SettingsDrawerViewModel!;
+        Check(!string.IsNullOrWhiteSpace(svm.FfmpegPath), "设置中已预填 FFmpeg 路径：" + svm.FfmpegPath);
+        Check(!string.IsNullOrWhiteSpace(svm.FfprobePath), "设置中已预填 FFprobe 路径：" + svm.FfprobePath);
+        Check(svm.FfmpegPath == _vm.Settings.FfmpegPath || File.Exists(svm.FfmpegPath), "预填路径来自当前实际使用的 FFmpeg");
+
+        var drawerButtons = CollectButtons(_window.DrawerPanel);
+        var fetchBtn = drawerButtons.FirstOrDefault(b => (b.Content?.ToString() ?? "").Contains("从浏览器获取 Cookie"));
+        Check(fetchBtn is not null, "设置抽屉包含「从浏览器获取 Cookie」按钮");
+        if (fetchBtn is not null)
+        {
+            await FireAsync(() => fetchBtn.Command?.Execute(null));
+            bool done = await WaitUntilAsync(() => svm.HasCookieMessage && !svm.IsFetchingCookie && !svm.CookieMessage.StartsWith("正在"),
+                60000, "从浏览器获取 Cookie 完成", reportTimeout: false);
+            Check(done, "点击「从浏览器获取 Cookie」后返回结果：" + svm.CookieMessage);
+            Check(svm.HasCookieMessage && svm.CookieMessage.Length > 0, "Cookie 获取结果已显示在设置中");
+            var sv = FindVisualChild<ScrollViewer>(_window.DrawerPanel);
+            if (sv is not null) { sv.ScrollToEnd(); await Task.Delay(350); }
+            await ShotAsync("uiv133_01_cookie_fetch");
+        }
+        await FireAsync(() => _vm.CloseDrawerCommand.Execute(null));
+        await WaitUntilAsync(() => !_vm.IsDrawerOpen, 3000, "关闭设置抽屉");
+
+        // 2) 粗剪页：不再有「放弃当前视频」按钮，进度条为平滑进度条
+        string srcMedia = Path.GetFullPath(Environment.GetEnvironmentVariable("QUICKCUT_TEST_MEDIA")
+            ?? Path.Combine(AppContext.BaseDirectory, "testdata"));
+        string outputDir = Path.Combine(_outDir, "output_cut");
+        Directory.CreateDirectory(outputDir);
+        string source = Path.Combine(srcMedia, "1_重庆旅游.mp4");
+        if (!File.Exists(source)) { Check(false, "找不到测试素材：" + source); return; }
+        _vm.Home.InputDirectory = Path.GetDirectoryName(source)!;
+        _vm.Home.OutputDirectory = outputDir;
+        await _vm.StartCutAsync();
+        bool entered = await WaitUntilAsync(() => _vm.IsCutPage && _vm.Cut.CurrentVideo is not null && !_vm.Cut.IsLoadingVideo, 25000, "进入粗剪页");
+        if (!entered) return;
+        var cutView = FindVisualChild<CutView>(_window);
+        Check(cutView is not null, "找到粗剪页面");
+        if (cutView is null) return;
+        string cutText = CollectText(cutView);
+        Check(!cutText.Contains("放弃当前视频"), "粗剪页已去掉「放弃当前视频」按钮");
+        Check(cutText.Contains("删除视频"), "粗剪页保留「删除视频」按钮");
+        Check(FindVisualChild<SmoothProgressBar>(cutView) is not null, "粗剪页使用平滑进度条（SmoothProgressBar）");
+        Check(FindVisualChild<ProgressBar>(cutView) is null, "粗剪页不再使用普通 ProgressBar");
+        await ShotAsync("uiv133_02_cut_no_abandon");
     }
 }

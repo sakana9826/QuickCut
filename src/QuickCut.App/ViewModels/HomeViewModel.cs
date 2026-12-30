@@ -83,7 +83,7 @@ public sealed class HomeViewModel : ObservableObject
     public bool IsAllScope => _scope == HomeScope.All;
     public bool IsLocalScope => _scope == HomeScope.Local;
     public string ScopeTitle => "我的处理任务";
-    public string ScopeSubtitle => "本地视频、在线视频与在线音频任务统一在这里排队，随时继续处理";
+    public string ScopeSubtitle => "本地与在线任务统一在这里排队，随时继续处理";
 
     public string ActiveFilter => _filter;
     public bool IsFilterAll => _filter == "all";
@@ -140,7 +140,7 @@ public sealed class HomeViewModel : ObservableObject
     }
     public bool IsEmpty => Tasks.Count == 0;
     public bool HasTasks => Tasks.Count > 0;
-    public string EmptyText => "还没有处理任务：点击右上角「＋ 新建任务」，选择本地视频或在线视频来源即可创建。";
+    public string EmptyText => "点击右上角「新建任务」创建本地或在线视频任务。";
 
     public bool IsBusy
     {

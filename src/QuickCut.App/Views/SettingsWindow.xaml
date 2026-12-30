@@ -27,7 +27,7 @@
                         <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <TextBlock Text="设置" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="10,0,0,0" VerticalAlignment="Center" />
-                    <TextBlock Text="默认文件夹、扫描、播放、主题、FFmpeg 与在线视频" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="14,0,0,0" VerticalAlignment="Center" />
+                    <TextBlock Text="默认目录、播放、主题、FFmpeg 与在线视频" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="14,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
                 <Button HorizontalAlignment="Right" Style="{StaticResource WindowCloseButtonStyle}" Content="&#xE8BB;" Click="CloseButton_Click"
                         WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="取消（Esc）" />

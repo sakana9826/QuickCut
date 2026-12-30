@@ -169,7 +169,7 @@
 
                     <StackPanel Grid.Row="0" Margin="2,0,0,6">
                         <TextBlock Text="标签预设" Style="{StaticResource SectionLabelStyle}" />
-                        <TextBlock Text="预设是一组常用标签组合，在确认片段窗口中可一键套用；设置里还能指定默认预设。" FontSize="11.5"
+                        <TextBlock Text="预设是常用标签组合，可在确认片段时一键套用。" FontSize="11.5"
                                    Foreground="{DynamicResource TextMutedBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
                     </StackPanel>
 

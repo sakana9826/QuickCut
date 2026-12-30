@@ -177,7 +177,7 @@ public sealed class MainViewModel : ObservableObject
     {
         if (IsDrawerOpen) return;
         IReadOnlyList<TagPreset> presets = await _repo.GetPresetsAsync();
-        var vm = new SettingsViewModel(Settings, _ffmpegTools, _dialogs, presets, _paths.RootDirectory);
+        var vm = new SettingsViewModel(Settings, _ffmpegTools, _ytdlp, _dialogs, presets, _paths.RootDirectory);
         vm.CloseRequested += async ok =>
         {
             try
@@ -1028,7 +1028,7 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             IReadOnlyList<TagPreset> presets = await _repo.GetPresetsAsync();
-            var vm = new SettingsViewModel(Settings, _ffmpegTools, _dialogs, presets, _paths.RootDirectory);
+            var vm = new SettingsViewModel(Settings, _ffmpegTools, _ytdlp, _dialogs, presets, _paths.RootDirectory);
             if (!_dialogs.ShowSettings(vm)) return;
             await ApplySettingsAsync(vm);
         }

@@ -202,7 +202,7 @@
                                 </StackPanel>
                             </Button>
 
-                            <Button Style="{StaticResource NavItemStyle}" Margin="8,3,8,0" Command="{Binding OpenSettingsDrawerCommand}" ToolTip="设置 · 目录、播放、主题、FFmpeg、yt-dlp、Cookie、代理、缓存">
+                            <Button Style="{StaticResource NavItemStyle}" Margin="8,3,8,0" Command="{Binding OpenSettingsDrawerCommand}" ToolTip="目录、播放、主题、FFmpeg、Cookie 等设置">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE713;" Style="{StaticResource NavGlyphStyle}" />
                                     <TextBlock Text="设置" Style="{StaticResource NavLabelStyle}"

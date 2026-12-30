@@ -235,8 +235,8 @@ public sealed class NewTaskDialogViewModel : ObservableObject
     }
     public bool IsVideoMode => !_isAudioMode;
     public string ModeHint => IsAudioMode
-        ? "仅音频模式：只下载最佳音频流（bestaudio）；默认保留原始编码，不额外转码；进入音频粗剪（波形 + I/O 打点）。"
-        : "视频模式：下载视频（含音频），可选清晰度；下载完成后进入视频粗剪。";
+        ? "仅音频模式：只下载音频流，进入音频粗剪。"
+        : "视频模式：下载视频（含音频），可选清晰度。";
 
     public int SelectedAudioFormatIndex
     {

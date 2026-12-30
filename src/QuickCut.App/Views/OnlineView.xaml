@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:controls="clr-namespace:QuickCut.App.Controls"
              mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="900"
              Background="{DynamicResource WindowBgBrush}"
              FontFamily="Microsoft YaHei UI, Segoe UI">
@@ -27,7 +28,7 @@
                         <TextBlock Text="在线视频解析与粗剪" FontSize="32" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
                         <TextBlock Margin="2,8,0,0" FontSize="13.5" TextWrapping="Wrap" MaxWidth="760" HorizontalAlignment="Left"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Text="粘贴链接 → 自动识别平台 → 解析标题/封面/清晰度 → 下载并合并音视频 → 下载完成后自动进入粗剪；粗剪操作、快捷键、标签与导出和本地视频完全一致。" />
+                                   Text="粘贴链接 → 解析 → 下载 → 进入粗剪。" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,6,0,0">
                         <Button Style="{StaticResource GhostButtonStyle}" Height="38" Command="{Binding BackCommand}" ToolTip="返回首页">
@@ -36,7 +37,7 @@
                                 <TextBlock Text="返回首页" Margin="7,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource GhostButtonStyle}" Height="38" Margin="8,0,0,0" Command="{Binding OpenSettingsCommand}" ToolTip="在线视频设置：Cookie、代理、yt-dlp 路径、缓存上限与输出目录">
+                        <Button Style="{StaticResource GhostButtonStyle}" Height="38" Margin="8,0,0,0" Command="{Binding OpenSettingsCommand}" ToolTip="Cookie、代理、yt-dlp 与缓存等设置">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
                                 <TextBlock Text="设置" Margin="7,0,0,0" VerticalAlignment="Center" />
@@ -64,7 +65,7 @@
                                         <Border CornerRadius="7" Background="{DynamicResource AccentBrush}"
                                                 Visibility="{Binding IsAudioMode, Converter={StaticResource BoolToVis}}" />
                                         <Button Content="仅音频模式" Command="{Binding SetModeCommand}" CommandParameter="audio" Style="{StaticResource GhostButtonStyle}"
-                                                Height="32" Padding="16,0" FontSize="12.5" Foreground="White" ToolTip="只下载最佳音频流（bestaudio），不下载视频流" />
+                                                Height="32" Padding="16,0" FontSize="12.5" Foreground="White" ToolTip="只下载音频流，不下载视频流" />
                                     </Grid>
                                 </StackPanel>
                             </Border>
@@ -73,7 +74,7 @@
                                 <TextBlock Text="音频格式" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
                                 <ComboBox Width="290" Height="36" ItemsSource="{Binding AudioFormatLabels}"
                                           SelectedIndex="{Binding SelectedAudioFormatIndex, Mode=TwoWay}"
-                                          ToolTip="原始最佳音频：保留 yt-dlp 选出的原始编码，不转码；MP3 / M4A / WAV 使用 FFmpeg 转换" />
+                                          ToolTip="保留原始编码，或转为 MP3 / M4A / WAV" />
                             </StackPanel>
                         </StackPanel>
                         <TextBlock Text="{Binding ModeHint}" Margin="2,8,0,0" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
@@ -86,7 +87,7 @@
                             </Grid.ColumnDefinitions>
                             <TextBox Height="44" FontSize="14" VerticalContentAlignment="Center"
                                      Text="{Binding UrlInput, UpdateSourceTrigger=PropertyChanged}"
-                                     ToolTip="粘贴视频页面链接，例如 https://www.bilibili.com/video/BV... 或 https://www.youtube.com/watch?v=..." />
+                                     ToolTip="粘贴视频页面链接" />
                             <Button Grid.Column="1" Content="粘贴" Style="{StaticResource SecondaryButtonStyle}" Height="44" Padding="16,0" Margin="10,0,0,0"
                                     Command="{Binding PasteCommand}" />
                             <Button Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}" Height="44" Padding="20,0" Margin="10,0,0,0"
@@ -98,7 +99,7 @@
                             </Button>
                         </Grid>
                         <TextBlock Margin="2,9,0,0" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                                   Text="支持平台：YouTube（含 Shorts）、Bilibili、小红书、抖音、TikTok。仅支持公开内容；需要登录或平台要求验证时，请在「设置 → 在线视频」中配置 Cookie。不支持播放列表/合集、直播、DRM 或付费内容。" />
+                                   Text="支持 YouTube、Bilibili、小红书、抖音、TikTok；仅支持公开内容，不支持播放列表、直播、DRM 或付费内容。" />
 
                         <!-- yt-dlp 状态 -->
                         <Grid Margin="0,12,0,0">
@@ -123,7 +124,7 @@
                                        VerticalAlignment="Center" Margin="8,0,10,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding YtDlpText}" />
                             <Button Grid.Column="2" Style="{StaticResource SecondaryButtonStyle}" Height="30" Padding="12,0" FontSize="12"
                                     Content="更新 yt-dlp" Command="{Binding UpdateYtDlpCommand}" IsEnabled="{Binding IsUpdatingYtDlp, Converter={StaticResource InverseBool}}"
-                                    ToolTip="从 GitHub 下载最新版 yt-dlp.exe 到本机数据目录（独立升级，不影响软件其他功能）" />
+                                    ToolTip="下载最新版 yt-dlp.exe" />
                         </Grid>
 
                         <!-- 操作结果 / 错误提示 -->
@@ -204,7 +205,7 @@
                             </Grid>
 
                             <StackPanel Margin="0,12,0,0" Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVis}}">
-                                <ProgressBar Value="{Binding ProgressPercent, Mode=OneWay}" Maximum="100" Height="8" />
+                                <controls:SmoothProgressBar Value="{Binding ProgressPercent, Mode=OneWay}" Maximum="100" Height="8" />
                                 <Grid Margin="0,7,0,0">
                                     <TextBlock Text="{Binding StatusText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     <TextBlock Text="{Binding ProgressDetailText}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Right" />
@@ -221,7 +222,7 @@
 
                             <TextBlock Visibility="{Binding ShowCompleted, Converter={StaticResource BoolToVis}}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
                                        Margin="0,12,0,0" TextWrapping="Wrap"
-                                       Text="下载完成并通过 FFprobe 校验，已创建为统一本地素材；点击「进入粗剪」或「开始在线粗剪」即可开始剪辑。" />
+                                       Text="下载完成并已校验，可进入粗剪。" />
 
                             <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
                                 <Button Content="下载此视频" Style="{StaticResource PrimaryButtonStyle}" Height="36" Padding="16,0"
@@ -253,13 +254,13 @@
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button Content="下载全部未完成" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="14,0"
-                                        Command="{Binding DownloadAllCommand}" Margin="0,0,8,0" ToolTip="按队列顺序依次下载未完成的视频（第一阶段不并行下载）" />
+                                        Command="{Binding DownloadAllCommand}" Margin="0,0,8,0" ToolTip="按顺序下载未完成视频" />
                                 <Button Content="取消当前下载" Style="{StaticResource GhostButtonStyle}" Height="36" Padding="12,0"
                                         Command="{Binding CancelCurrentCommand}" Visibility="{Binding IsDownloadingAny, Converter={StaticResource BoolToVis}}"
                                         Margin="0,0,8,0" />
                                 <Button Style="{StaticResource PrimaryButtonStyle}" Height="36" Padding="16,0"
                                         Command="{Binding StartCutCommand}" IsEnabled="{Binding CanStartCut}"
-                                        ToolTip="把已下载的在线视频交给现有粗剪引擎；队列中还没有已下载视频时会先下载第一个">
+                                        ToolTip="把已下载视频交给粗剪；没有则先下载第一个">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
                                         <TextBlock Text="开始在线粗剪" Margin="8,0,0,0" VerticalAlignment="Center" />
@@ -270,7 +271,7 @@
 
                         <TextBlock Visibility="{Binding HasItems, Converter={StaticResource InverseBoolToVis}}" Margin="2,16,0,4" FontSize="12.5"
                                    Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                                   Text="队列还是空的。在上方粘贴一个视频链接并点击「解析并加入队列」，解析成功后这里会显示待处理链接、所选清晰度和下载进度。" />
+                                   Text="队列为空，粘贴链接并解析后显示在这里。" />
 
                         <ItemsControl ItemsSource="{Binding Items}" Margin="0,12,0,0">
                             <ItemsControl.ItemTemplate>
@@ -306,7 +307,7 @@
                                                 <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis">
                                                     <Run Text="{Binding PlatformLabel, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding DurationText, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding FormatLabel, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding SizeText, Mode=OneWay}" />
                                                 </TextBlock>
-                                                <ProgressBar Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVis}}" Value="{Binding ProgressPercent, Mode=OneWay}"
+                                                <controls:SmoothProgressBar Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVis}}" Value="{Binding ProgressPercent, Mode=OneWay}"
                                                             Maximum="100" Height="5" Margin="0,6,0,0" />
                                                 <TextBlock Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVis}}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
                                                            Margin="0,4,0,0" Text="{Binding ProgressDetailText}" TextTrimming="CharacterEllipsis" />
@@ -350,7 +351,7 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="导出到" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                             <TextBox Grid.Column="1" Height="38" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}"
-                                     ToolTip="在线视频片段统一导出到这个文件夹，不能与下载缓存目录相同" />
+                                     ToolTip="在线片段导出文件夹" />
                             <Button Grid.Column="2" Content="选择文件夹" Style="{StaticResource SecondaryButtonStyle}" Height="38" Padding="12,0" Margin="8,0,0,0"
                                     Command="{Binding BrowseOutputCommand}" />
                         </Grid>
@@ -386,11 +387,11 @@
                                         Command="{Binding RefreshCacheCommand}" />
                                 <Button Content="清理未使用缓存" Style="{StaticResource SecondaryButtonStyle}" Height="34" Padding="12,0" FontSize="12"
                                         Command="{Binding CleanupCacheCommand}" IsEnabled="{Binding IsCleaningCache, Converter={StaticResource InverseBool}}"
-                                        ToolTip="只清理已移出队列且不再被任何粗剪项目引用的缓存文件" />
+                                        ToolTip="只清理未被引用的缓存文件" />
                             </StackPanel>
                         </Grid>
                         <TextBlock Margin="0,12,0,0" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                                   Text="下载缓存独立保存在数据目录的 Cache\Downloads / Thumbnails / Temp 中；仍被队列或粗剪项目（videos，source=online）引用的文件绝不会被自动删除。缓存最大容量、Cookie 与 yt-dlp 路径可在「设置 → 在线视频」中调整。" />
+                                   Text="缓存保存在数据目录，只清理未被引用的文件；容量、Cookie 与 yt-dlp 路径在设置中调整。" />
                     </StackPanel>
                 </Border>
             </StackPanel>

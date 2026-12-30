@@ -1,6 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib"
+                    xmlns:controls="clr-namespace:QuickCut.App.Controls">
 
     <!-- ===================== Window ===================== -->
     <Style TargetType="Window">
@@ -503,18 +504,20 @@
         </Setter>
     </Style>
 
-    <!-- ===================== ProgressBar ===================== -->
-    <Style TargetType="ProgressBar">
+    <!-- ===================== SmoothProgressBar（平滑进度条） ===================== -->
+    <Style TargetType="{x:Type controls:SmoothProgressBar}">
         <Setter Property="Height" Value="8" />
         <Setter Property="Background" Value="{DynamicResource TimelineTrackBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
         <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="AnimationDuration" Value="0:0:0.26" />
         <Setter Property="Template">
             <Setter.Value>
-                <ControlTemplate TargetType="ProgressBar">
+                <ControlTemplate TargetType="{x:Type controls:SmoothProgressBar}">
                     <Grid>
-                        <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="4" />
-                        <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" CornerRadius="4" HorizontalAlignment="Left" />
+                        <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}" />
+                        <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" CornerRadius="{TemplateBinding CornerRadius}" HorizontalAlignment="Left" />
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>

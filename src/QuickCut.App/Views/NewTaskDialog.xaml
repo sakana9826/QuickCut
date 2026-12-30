@@ -54,7 +54,7 @@
                                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                     <TextBlock Text="本地视频" FontSize="17" FontWeight="Bold" Margin="0,14,0,0" />
-                                    <TextBlock Text="选择本地文件夹，扫描其中的视频，按原有粗剪与批量导出流程处理。"
+                                    <TextBlock Text="选择文件夹，扫描视频后进入粗剪。"
                                                FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,8,0,0" TextWrapping="Wrap" LineHeight="19" />
                                 </StackPanel>
                             </Button>
@@ -67,12 +67,12 @@
                                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                     <TextBlock Text="在线视频" FontSize="17" FontWeight="Bold" Margin="0,14,0,0" />
-                                    <TextBlock Text="粘贴 YouTube / Bilibili 等链接，解析后可选视频或仅音频模式，下载并缓存。"
+                                    <TextBlock Text="粘贴链接，解析后可下载视频或仅音频。"
                                                FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,8,0,0" TextWrapping="Wrap" LineHeight="19" />
                                 </StackPanel>
                             </Button>
                         </UniformGrid>
-                        <TextBlock Text="两种来源创建后都统一显示在首页「我的处理任务」列表中，可随时继续处理。"
+                        <TextBlock Text="创建后统一显示在首页任务列表中。"
                                    FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="2,16,0,0" />
                     </StackPanel>
 
@@ -89,7 +89,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="输入文件夹" FontSize="13" VerticalAlignment="Center" />
                                 <TextBox Grid.Column="1" Height="36" Text="{Binding InputDirectory, UpdateSourceTrigger=PropertyChanged}"
-                                         ToolTip="放原视频的文件夹（MP4 / MOV / MKV / AVI）" />
+                                         ToolTip="放原视频的文件夹" />
                                 <Button Grid.Column="2" Content="浏览…" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0"
                                         Margin="8,0,0,0" Command="{Binding BrowseLocalInputCommand}" />
                             </Grid>
@@ -101,7 +101,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="输出文件夹" FontSize="13" VerticalAlignment="Center" />
                                 <TextBox Grid.Column="1" Height="36" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}"
-                                         ToolTip="导出片段统一放在这里；不能与输入文件夹相同或互相包含" />
+                                         ToolTip="导出片段放在这里，不能与输入文件夹相同" />
                                 <Button Grid.Column="2" Content="浏览…" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0"
                                         Margin="8,0,0,0" Command="{Binding BrowseLocalOutputCommand}" />
                             </Grid>
@@ -144,7 +144,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox Grid.Column="0" Height="38" Text="{Binding UrlInput, UpdateSourceTrigger=PropertyChanged}"
-                                         ToolTip="粘贴 YouTube / Bilibili / 小红书 / 抖音 / TikTok 链接或分享文案" />
+                                         ToolTip="粘贴视频页面链接或分享文案" />
                                 <Button Grid.Column="1" Content="粘贴" Style="{StaticResource SecondaryButtonStyle}" Height="38" Padding="12,0"
                                         Margin="8,0,0,0" Command="{Binding PasteUrlCommand}" />
                                 <Button Grid.Column="2" Content="解析" Style="{StaticResource PrimaryButtonStyle}" Height="38" Padding="16,0"

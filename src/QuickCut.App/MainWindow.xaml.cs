@@ -115,8 +115,8 @@ public partial class MainWindow : Window
         DrawerGlyph.Text = settings ? "\uE713" : "\uE8EC";
         DrawerTitle.Text = settings ? "设置" : "标签管理";
         DrawerSubtitle.Text = settings
-            ? "默认文件夹、扫描、播放、主题、FFmpeg 与在线视频"
-            : "标签、颜色、排序与预设（修改即时生效）";
+            ? "目录、播放、主题、FFmpeg 与在线视频"
+            : "标签、颜色、排序与预设";
         DrawerHost.Content = settings
             ? new SettingsPanel { DataContext = _vm.SettingsDrawerViewModel }
             : new TagManagerPanel { DataContext = _vm.TagsDrawerViewModel };

@@ -73,7 +73,7 @@
                                     <TextBlock x:Name="PreviewToggleText" Text="暂停预览" Margin="7,0,0,0" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
-                            <TextBlock Text="循环预览标记区间（仅预览，不导出、不修改原视频）" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                            <TextBlock Text="循环预览标记区间（仅预览）" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
                                        VerticalAlignment="Center" Margin="12,0,0,0" />
                         </StackPanel>
                         <Border HorizontalAlignment="Right" Style="{StaticResource PillBorderStyle}" Padding="9,3" VerticalAlignment="Center">
@@ -162,7 +162,7 @@
                                        TextWrapping="Wrap" LineHeight="21" ToolTip="{Binding FileName}" />
                         </Border>
                         <TextBlock Grid.Row="2" Margin="2,6,0,0" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
-                                   Text="规则：原视频名称_标签1_标签2_编号.扩展名（非法字符会自动清理）" />
+                                   Text="命名规则：原视频名_标签_编号" />
 
                         <Border Grid.Row="3" Height="1" Background="{DynamicResource DividerBrush}" Margin="0,12,0,10" />
 
@@ -210,7 +210,7 @@
             <Border Grid.Row="2" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
                 <Grid Margin="22,0,22,0">
                     <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
-                               Text="Enter 确认并加入待导出列表 · Esc 取消（保留当前标记）· 确认后不会立即导出，导出在点击「完成当前视频」时进行" />
+                               Text="Enter 确认 · Esc 取消（保留标记）" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button Style="{StaticResource SecondaryButtonStyle}" Height="40" MinWidth="96" Content="取消" IsCancel="True"
                                 Command="{Binding CancelCommand}" />

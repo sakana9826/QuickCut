@@ -27,7 +27,7 @@
                         <TextBlock Text="&#xE8EC;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <TextBlock Text="标签管理" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="10,0,0,0" VerticalAlignment="Center" />
-                    <TextBlock Text="标签用于自动命名与片段分类；可自定义、排序、配色，并保存为常用预设" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                    <TextBlock Text="管理片段标签与常用预设" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
                                Margin="14,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
                 <Button HorizontalAlignment="Right" Style="{StaticResource WindowCloseButtonStyle}" Content="&#xE8BB;" Click="CloseButton_Click"

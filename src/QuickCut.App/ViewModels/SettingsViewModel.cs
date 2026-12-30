@@ -4,6 +4,7 @@ using QuickCut.App.Infrastructure;
 using QuickCut.App.Services;
 using QuickCut.Core.Abstractions;
 using QuickCut.Core.Models;
+using QuickCut.Core.OnlineMedia.Services;
 using QuickCut.Core.Services;
 
 namespace QuickCut.App.ViewModels;
@@ -41,10 +42,14 @@ public sealed class SettingsViewModel : ObservableObject
 {
     private readonly AppSettings _original;
     private readonly IFfmpegTools _tools;
+    private readonly IYtDlpTools _ytdlp;
     private readonly IDialogService _dialogs;
     private string _statusMessage = "";
     private bool _statusIsError;
     private bool _isDetecting;
+    private string _cookieMessage = "";
+    private bool _cookieOk;
+    private bool _isFetchingCookie;
 
     public ObservableCollection<PresetOption> PresetOptions { get; } = new();
     public ObservableCollection<SpeedOption> SpeedOptions { get; } = new();
@@ -80,6 +85,22 @@ public sealed class SettingsViewModel : ObservableObject
     public string CacheMaxSizeText { get => _cacheMaxSizeText; set => SetProperty(ref _cacheMaxSizeText, value); }
     public string ProxyUrl { get => _proxyUrl; set => SetProperty(ref _proxyUrl, value); }
     public string CookieHint { get => _cookieHint; private set => SetProperty(ref _cookieHint, value); }
+    public string CookieMessage
+    {
+        get => _cookieMessage;
+        private set { if (SetProperty(ref _cookieMessage, value)) OnPropertyChanged(nameof(HasCookieMessage)); }
+    }
+    public bool HasCookieMessage => !string.IsNullOrEmpty(_cookieMessage);
+    public bool CookieOk
+    {
+        get => _cookieOk;
+        private set => SetProperty(ref _cookieOk, value);
+    }
+    public bool IsFetchingCookie
+    {
+        get => _isFetchingCookie;
+        private set => SetProperty(ref _isFetchingCookie, value);
+    }
 
     public string DetectMessage { get; private set; } = "";
     public bool DetectOk { get; private set; }
@@ -111,16 +132,18 @@ public sealed class SettingsViewModel : ObservableObject
     public RelayCommand BrowseCookieFileCommand { get; }
     public RelayCommand BrowseYtDlpCommand { get; }
     public RelayCommand ClearCookieCommand { get; }
+    public AsyncRelayCommand FetchCookieCommand { get; }
     public AsyncRelayCommand DetectCommand { get; }
     public RelayCommand SaveCommand { get; }
     public RelayCommand CancelCommand { get; }
 
     public event Action<bool>? CloseRequested;
 
-    public SettingsViewModel(AppSettings current, IFfmpegTools tools, IDialogService dialogs, IReadOnlyList<TagPreset> presets, string dataDirectory)
+    public SettingsViewModel(AppSettings current, IFfmpegTools tools, IYtDlpTools ytdlp, IDialogService dialogs, IReadOnlyList<TagPreset> presets, string dataDirectory)
     {
         _original = current.Clone();
         _tools = tools;
+        _ytdlp = ytdlp;
         _dialogs = dialogs;
         DataDirectoryHint = "数据目录：" + dataDirectory;
 
@@ -129,14 +152,15 @@ public sealed class SettingsViewModel : ObservableObject
         Recursive = current.RecursiveScan;
         AutoSave = current.AutoSave;
         SkipConfirmDialogs = current.SkipConfirmDialogs;
-        FfmpegPath = current.FfmpegPath;
-        FfprobePath = current.FfprobePath;
+        // 设置里未保存路径时，直接显示当前实际检测到的 FFmpeg / FFprobe 路径
+        FfmpegPath = PrefillPath(current.FfmpegPath, tools.FfmpegPath);
+        FfprobePath = PrefillPath(current.FfprobePath, tools.FfprobePath);
         OnlineOutputDirectory = current.OnlineOutputDirectory;
         CookieFile = current.CookieFile;
         YtDlpPath = current.YtDlpPath;
         CacheMaxSizeText = current.CacheMaxSizeMb.ToString();
         ProxyUrl = current.ProxyUrl;
-        CookieHint = "Cookie 仅保存在本机并只传给本机运行的 yt-dlp 进程；不会上传，也不会写入日志。软件不会收集账号密码，不支持绕过 DRM、付费墙或访问权限。";
+        CookieHint = "Cookie 仅保存在本机并传给 yt-dlp，不上传、不写日志。";
 
         PresetOptions.Add(new PresetOption { PresetId = null, Name = "（不设默认预设）" });
         foreach (var p in presets.OrderBy(p => p.SortOrder))
@@ -168,6 +192,7 @@ public sealed class SettingsViewModel : ObservableObject
         BrowseCookieFileCommand = new RelayCommand(BrowseCookieFile);
         BrowseYtDlpCommand = new RelayCommand(BrowseYtDlp);
         ClearCookieCommand = new RelayCommand(ClearCookie);
+        FetchCookieCommand = new AsyncRelayCommand(FetchCookieAsync, () => !IsFetchingCookie);
         DetectCommand = new AsyncRelayCommand(DetectAsync);
         SaveCommand = new RelayCommand(Save);
         CancelCommand = new RelayCommand(() => CloseRequested?.Invoke(false));
@@ -225,14 +250,151 @@ public sealed class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(YtDlpPath));
     }
 
+    private static string PrefillPath(string saved, string resolved)
+    {
+        if (!string.IsNullOrWhiteSpace(saved)) return saved;
+        if (string.IsNullOrWhiteSpace(resolved)) return "";
+        try { return File.Exists(resolved) ? resolved : ""; }
+        catch { return ""; }
+    }
+
     private void ClearCookie()
     {
         CookieFile = "";
         SelectedCookieBrowserIndex = 0;
         OnPropertyChanged(nameof(CookieFile));
         OnPropertyChanged(nameof(SelectedCookieBrowserIndex));
+        SetCookieMessage("", true);
         StatusIsError = false;
-        StatusMessage = "已清除 Cookie 配置（点击「保存并应用」后生效；不会删除浏览器本身的 Cookie）。";
+        StatusMessage = "已清除 Cookie 配置（保存后生效）。";
+    }
+
+    private void SetCookieMessage(string message, bool ok)
+    {
+        CookieOk = ok;
+        CookieMessage = message;
+    }
+
+    /// <summary>一键从浏览器读取 Cookie：自动尝试本机已安装的浏览器，选中第一个能读到 Cookie 的浏览器。</summary>
+    private async Task FetchCookieAsync()
+    {
+        if (IsFetchingCookie) return;
+        IsFetchingCookie = true;
+        SetCookieMessage("正在从浏览器读取 Cookie…", true);
+        try
+        {
+            var overridePath = string.IsNullOrWhiteSpace(YtDlpPath) ? null : YtDlpPath;
+            var candidates = BuildBrowserCandidates();
+            if (candidates.Count == 0)
+            {
+                SetCookieMessage("未检测到已安装的浏览器（Edge / Chrome / Firefox / Brave），请手动选择 Cookie 文件。", false);
+                return;
+            }
+
+            YtDlpCookieResult? readable = null;
+            string lastError = "";
+            foreach (var (id, title) in candidates)
+            {
+                var result = await _ytdlp.ReadBrowserCookiesAsync(id, overridePath);
+                if (result.ToolMissing)
+                {
+                    SetCookieMessage(result.Message + "。", false);
+                    return;
+                }
+                if (result.Success && result.CookieCount > 0)
+                {
+                    SelectBrowser(id);
+                    SetCookieMessage($"已从 {title} 获取 {result.CookieCount} 条 Cookie，保存后生效。", true);
+                    return;
+                }
+                if (result.Success)
+                {
+                    readable ??= result;
+                }
+                else if (!string.IsNullOrWhiteSpace(result.Message))
+                {
+                    lastError = $"{title}：{result.Message}";
+                }
+            }
+
+            if (readable is not null)
+            {
+                SelectBrowser(readable.Browser);
+                SetCookieMessage($"已连接 {TitleOf(readable.Browser)}，但未读取到 Cookie；请先在浏览器登录对应网站后重试。", false);
+                return;
+            }
+
+            SetCookieMessage("未能读取浏览器 Cookie。" + (lastError.Length > 0 ? lastError : "请先关闭浏览器后重试，或手动选择 Cookie 文件。"), false);
+        }
+        catch (Exception ex)
+        {
+            SetCookieMessage("读取 Cookie 失败：" + ex.Message, false);
+        }
+        finally
+        {
+            IsFetchingCookie = false;
+        }
+    }
+
+    private List<(string Id, string Title)> BuildBrowserCandidates()
+    {
+        var installed = new List<(string Id, string Title)>();
+        foreach (var (id, title) in CookieBrowsers.All)
+        {
+            if (id.Length == 0) continue;
+            if (HasBrowserProfile(id)) installed.Add((id, title));
+        }
+
+        // 当前选中的浏览器优先尝试
+        var selectedId = SelectedCookieBrowserIndex >= 0 && SelectedCookieBrowserIndex < CookieBrowserOptions.Count
+            ? CookieBrowserOptions[SelectedCookieBrowserIndex].Id
+            : "";
+        if (selectedId.Length > 0)
+        {
+            var existing = installed.FirstOrDefault(b => b.Id == selectedId);
+            if (existing.Id == selectedId)
+            {
+                installed.Remove(existing);
+                installed.Insert(0, existing);
+            }
+            else
+            {
+                installed.Insert(0, (selectedId, TitleOf(selectedId)));
+            }
+        }
+        return installed;
+    }
+
+    private static bool HasBrowserProfile(string id)
+    {
+        try
+        {
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string? dir = id switch
+            {
+                "edge" => Path.Combine(local, "Microsoft", "Edge", "User Data"),
+                "chrome" => Path.Combine(local, "Google", "Chrome", "User Data"),
+                "firefox" => Path.Combine(roaming, "Mozilla", "Firefox", "Profiles"),
+                "brave" => Path.Combine(local, "BraveSoftware", "Brave-Browser", "User Data"),
+                _ => null
+            };
+            return !string.IsNullOrEmpty(dir) && Directory.Exists(dir);
+        }
+        catch { return false; }
+    }
+
+    private void SelectBrowser(string id)
+    {
+        var idx = CookieBrowserOptions.ToList().FindIndex(o => o.Id == id);
+        if (idx >= 0) SelectedCookieBrowserIndex = idx;
+    }
+
+    private static string TitleOf(string id)
+    {
+        foreach (var (bid, title) in CookieBrowsers.All)
+            if (bid == id) return title;
+        return id;
     }
 
     private async Task DetectAsync()

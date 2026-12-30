@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:controls="clr-namespace:QuickCut.App.Controls"
              mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="820"
              Background="{DynamicResource WindowBgBrush}"
              FontFamily="Microsoft YaHei UI, Segoe UI">
@@ -84,7 +85,7 @@
                     <Grid x:Name="NewTaskMenu" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right"
                           MouseEnter="NewTaskMenu_MouseEnter" MouseLeave="NewTaskMenu_MouseLeave">
                         <Button x:Name="NewTaskButton" Style="{StaticResource PrimaryButtonStyle}" Height="42" Padding="18,0" Command="{Binding NewTaskCommand}"
-                                ToolTip="悬停或点击选择任务来源（本地视频 / 在线视频）">
+                                ToolTip="选择任务来源（本地视频 / 在线视频）">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
                                 <TextBlock Text="新建任务" Margin="8,0,0,0" FontSize="13.5" VerticalAlignment="Center" />
@@ -177,7 +178,7 @@
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource StatContinueStyle}" Margin="0,0,10,0" Command="{Binding SetFilterCommand}" CommandParameter="continue"
-                                ToolTip="等待处理 / 已暂停 / 等待导出 / 导出失败，可继续处理的任务">
+                                ToolTip="等待处理 / 已暂停 / 待导出的任务">
                             <StackPanel>
                                 <TextBlock Text="{Binding ContinueCount}" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource WarningBrush}" />
                                 <TextBlock Text="待继续" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" />
@@ -194,7 +195,7 @@
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="排序" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
                         <ComboBox Width="132" Height="34" ItemsSource="{Binding SortOptions}" SelectedIndex="{Binding SelectedSortIndex, Mode=TwoWay}"
-                                  ToolTip="默认按最近操作时间倒序；可切换创建时间 / 处理中优先 / 已完成优先" />
+                                  ToolTip="切换排序方式" />
                     </StackPanel>
                 </Grid>
 
@@ -266,7 +267,7 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <ProgressBar Value="{Binding ProgressPercent, Mode=OneWay}" Maximum="100" Height="7" VerticalAlignment="Center" />
+                                            <controls:SmoothProgressBar Value="{Binding ProgressPercent, Mode=OneWay}" Maximum="100" Height="7" VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="1" Text="{Binding ProgressText}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"
                                                        Margin="10,0,0,0" VerticalAlignment="Center" />
                                         </Grid>
@@ -291,7 +292,7 @@
                                     <StackPanel Grid.Column="2" VerticalAlignment="Center" MinWidth="112">
                                         <Button Style="{StaticResource PrimaryButtonStyle}" Height="36" Padding="14,0" FontSize="12.5"
                                                 Command="{Binding DataContext.ContinueTaskCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                CommandParameter="{Binding}" ToolTip="恢复该任务的视频列表、播放位置、未导出片段与标签（在线任务恢复下载文件与模式）">
+                                                CommandParameter="{Binding}" ToolTip="继续处理该任务">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" />
                                                 <TextBlock Text="{Binding ActionText}" Margin="7,0,0,0" VerticalAlignment="Center" />
@@ -300,13 +301,13 @@
                                         <Button Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="11.5" Margin="0,6,0,0"
                                                 Foreground="{DynamicResource DangerBrush}"
                                                 Command="{Binding DataContext.AbandonTaskCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                CommandParameter="{Binding}" ToolTip="放弃该任务：移除未导出的片段与未完成视频；保留原始文件与已导出片段"
+                                                CommandParameter="{Binding}" ToolTip="移除未导出内容，保留原文件与已导出片段"
                                                 Visibility="{Binding CanAbandon, Converter={StaticResource BoolToVis}}">
                                             <TextBlock Text="放弃任务" />
                                         </Button>
                                         <Button Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="11.5" Margin="0,6,0,0"
                                                 Command="{Binding DataContext.DeleteTaskCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                CommandParameter="{Binding}" ToolTip="只删除任务与片段记录，不删除原始视频、已导出文件或缓存文件"
+                                                CommandParameter="{Binding}" ToolTip="只删除记录，不删除原文件与已导出文件"
                                                 Visibility="{Binding CanDelete, Converter={StaticResource BoolToVis}}">
                                             <TextBlock Text="{Binding DeleteText}" />
                                         </Button>
@@ -358,7 +359,7 @@
                         <TextBlock Grid.Column="1" Text="{Binding FfmpegText}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}"
                                    Margin="10,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding FfmpegText}" />
                         <Button Grid.Column="2" Content="在线下载与缓存" Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="12"
-                                Command="{Binding OnlineEntryCommand}" ToolTip="辅助管理：查看在线下载队列、更新 yt-dlp、清理未使用缓存" />
+                                Command="{Binding OnlineEntryCommand}" ToolTip="在线下载队列、yt-dlp 与缓存" />
                         <Button Grid.Column="3" Content="刷新列表" Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="12"
                                 Margin="6,0,0,0" Command="{Binding RefreshCommand}" ToolTip="重新读取任务列表与状态" />
                         <Button Grid.Column="4" Content="重新检测" Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="12"
@@ -367,7 +368,7 @@
                 </Border>
 
                 <TextBlock Margin="2,12,0,0" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                           Text="提示：本地视频、在线视频与在线音频任务统一按最近操作时间倒序排列；「继续处理」只恢复该任务自己的视频列表 / 播放位置 / 未导出片段（在线任务恢复下载文件、模式、标签与待导出片段），不重新下载已完整存在的缓存，也不覆盖已成功导出的文件。" />
+                           Text="提示：任务按最近操作时间排序；「继续处理」只恢复该任务进度，不重新下载，也不覆盖已导出文件。" />
             </StackPanel>
         </Grid>
     </ScrollViewer>

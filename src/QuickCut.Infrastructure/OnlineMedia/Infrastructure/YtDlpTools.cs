@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Text.RegularExpressions;
 using QuickCut.Core.OnlineMedia;
 using QuickCut.Core.OnlineMedia.Services;
 using Serilog;
@@ -9,7 +10,7 @@ namespace QuickCut.Infrastructure.OnlineMedia.Infrastructure;
 /// yt-dlp 可执行文件解析、版本检测与独立更新。
 /// 查找顺序：设置里手动指定 → 数据目录 tools\yt-dlp（用户更新后的版本）→ 随包目录 tools\yt-dlp → 系统 PATH。
 /// </summary>
-public sealed class YtDlpTools : IYtDlpTools
+public sealed partial class YtDlpTools : IYtDlpTools
 {
     public const string DownloadUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
 
@@ -165,6 +166,72 @@ public sealed class YtDlpTools : IYtDlpTools
         {
             try { if (File.Exists(temp)) File.Delete(temp); } catch { /* 忽略 */ }
         }
+    }
+
+    public async Task<YtDlpCookieResult> ReadBrowserCookiesAsync(string browser, string? overridePath, CancellationToken ct = default)
+    {
+        var key = (browser ?? "").Trim().ToLowerInvariant();
+        if (key.Length == 0)
+            return new YtDlpCookieResult { Success = false, Browser = key, Message = "未指定浏览器" };
+
+        var path = Resolve((overridePath ?? "").Trim().Trim('"'));
+        if (IsPathLike(path) && !File.Exists(path))
+            return new YtDlpCookieResult { Success = false, Browser = key, ToolMissing = true, Message = "找不到 yt-dlp：" + path };
+
+        try
+        {
+            // 用一个非法协议的地址触发 yt-dlp 加载浏览器 Cookie，但不发起任何网络请求
+            var args = new[]
+            {
+                "--cookies-from-browser", key,
+                "--simulate", "--skip-download", "--no-warnings",
+                "invalid://quickcut-cookie-probe"
+            };
+            var run = await YtDlpProcess.RunAsync(path, args, timeoutMs: 30_000, ct: ct).ConfigureAwait(false);
+            if (run.Cancelled) return new YtDlpCookieResult { Success = false, Browser = key, Message = "读取已取消" };
+            if (run.TimedOut) return new YtDlpCookieResult { Success = false, Browser = key, Message = "读取 Cookie 超时" };
+            if (run.StartFailed)
+                return new YtDlpCookieResult { Success = false, Browser = key, ToolMissing = true, Message = "找不到 yt-dlp，请检查设置中的 yt-dlp 路径" };
+
+            var text = (run.StdOut ?? "") + "\n" + (run.StdErr ?? "");
+            var extracted = ExtractedCookiesRegex().Match(text);
+            if (extracted.Success && int.TryParse(extracted.Groups[1].Value, out var count))
+            {
+                _logger.Information("已从浏览器读取 Cookie：{Browser}，共 {Count} 条", key, count);
+                return new YtDlpCookieResult { Success = true, Browser = key, CookieCount = count };
+            }
+
+            return new YtDlpCookieResult { Success = false, Browser = key, Message = DescribeCookieError(text) };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.Warning(ex, "读取浏览器 Cookie 失败：{Browser}", key);
+            return new YtDlpCookieResult { Success = false, Browser = key, Message = "读取 Cookie 失败：" + ex.Message };
+        }
+    }
+
+    [GeneratedRegex(@"Extracted\s+(\d+)\s+cookies?\s+from", RegexOptions.IgnoreCase)]
+    private static partial Regex ExtractedCookiesRegex();
+
+    private static string DescribeCookieError(string text)
+    {
+        if (text.Contains("Could not copy", StringComparison.OrdinalIgnoreCase) && text.Contains("cookie database", StringComparison.OrdinalIgnoreCase))
+            return "无法读取浏览器 Cookie 数据库（请先关闭浏览器后重试）";
+        if (text.Contains("could not find", StringComparison.OrdinalIgnoreCase) && text.Contains("cookies database", StringComparison.OrdinalIgnoreCase))
+            return "未找到该浏览器的 Cookie（可能未安装或尚未登录）";
+        if (text.Contains("decrypt", StringComparison.OrdinalIgnoreCase))
+            return "无法解密浏览器 Cookie（请确认当前 Windows 用户与浏览器一致）";
+        if (text.Contains("PermissionError", StringComparison.OrdinalIgnoreCase) || text.Contains("Permission denied", StringComparison.OrdinalIgnoreCase))
+            return "无权读取浏览器 Cookie（请先关闭浏览器后重试）";
+        var errorLine = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault(l => l.Contains("ERROR:", StringComparison.OrdinalIgnoreCase));
+        if (errorLine is not null)
+        {
+            var idx = errorLine.IndexOf("ERROR:", StringComparison.OrdinalIgnoreCase);
+            var summary = errorLine[(idx + 6)..].Trim();
+            return summary.Length > 100 ? summary[..100] + "…" : summary;
+        }
+        return "无法读取该浏览器的 Cookie";
     }
 
     private bool IsBundled(string path)

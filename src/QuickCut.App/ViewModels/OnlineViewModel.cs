@@ -117,8 +117,8 @@ public sealed class OnlineViewModel : ObservableObject
     }
     public bool IsVideoMode => !_isAudioMode;
     public string ModeHint => IsAudioMode
-        ? "仅音频模式：只下载最佳音频流（bestaudio），不下载视频流；默认保留原始编码，不转码；选择 MP3 / M4A / WAV 时用 FFmpeg 转换。下载后进入音频粗剪（音频播放器 + 波形 + I/O 打点）。"
-        : "视频模式：下载视频（含音频），解析后可选清晰度；下载完成后进入同一套视频粗剪流程。";
+        ? "仅音频模式：只下载音频流，进入音频粗剪。"
+        : "视频模式：下载视频（含音频），可选清晰度。";
     public IReadOnlyList<string> AudioFormatLabels { get; } = AudioFormats.All.Select(a => a.Title).ToList();
     public int SelectedAudioFormatIndex
     {
@@ -229,7 +229,7 @@ public sealed class OnlineViewModel : ObservableObject
         get => _outputDirectory;
         set { if (SetProperty(ref _outputDirectory, value ?? "")) OnPropertyChanged(nameof(OutputDirectoryHint)); }
     }
-    public string OutputDirectoryHint => "在线视频导出的片段统一放在这个文件夹（原下载缓存不会被修改）";
+    public string OutputDirectoryHint => "在线片段统一导出到这个文件夹";
 
     public OnlineItemViewModel? SelectedItem
     {
@@ -349,8 +349,8 @@ public sealed class OnlineViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(s.CookieFile))
             parts.Add("文件 " + Path.GetFileName(s.CookieFile));
         return parts.Count == 0
-            ? "未配置 Cookie（公开视频一般无需登录；需要登录/被要求验证时可在设置中授权）"
-            : "已配置：" + string.Join(" + ", parts) + "（仅保存在本机，不会上传）";
+            ? "未配置 Cookie（需要登录时可在设置中一键获取）"
+            : "已配置：" + string.Join(" + ", parts);
     }
 
     private async Task RefreshYtDlpAsync()

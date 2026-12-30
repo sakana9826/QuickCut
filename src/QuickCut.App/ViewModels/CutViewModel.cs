@@ -252,11 +252,11 @@ public sealed class CutViewModel : ObservableObject
         }
     }
     public string AudioHintText => IsAudioMode
-        ? "音频片段导出使用音频流复制（不重编码），截取精度受音频编码帧限制（约 20 毫秒级）；波形图点击即可定位。"
-        : "导出使用 FFmpeg Stream Copy：保持原编码 / 音轨 / 帧率，不重新编码；起止点向外对齐关键帧，实际范围见卡片说明。";
+        ? "音频片段使用音频流复制导出（不重编码），点击波形可定位。"
+        : "导出使用 Stream Copy：保持原编码与画质，不重新编码；起止点向外对齐关键帧。";
     public string PreviewHintText => IsAudioMode
-        ? "波形：点击定位 · ← → 后退/前进 0.2 秒 · Shift + ← → ±1 秒"
-        : "时间轴：点击定位 · 拖动播放头 · 拖动 I / O 握柄调整 · 滚轮 ±1 秒";
+        ? "点击波形定位 · ← → 后退/前进 0.2 秒"
+        : "点击定位 · 拖动播放头或 I / O 握柄 · 滚轮 ±1 秒";
     public string VideoMetaText
     {
         get

@@ -26,7 +26,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="默认输入" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBox Grid.Column="1" Height="36" Text="{Binding InputDirectory, UpdateSourceTrigger=PropertyChanged}" ToolTip="首页没有项目时预填的输入文件夹" />
+                                <TextBox Grid.Column="1" Height="36" Text="{Binding InputDirectory, UpdateSourceTrigger=PropertyChanged}" ToolTip="首页预填的输入文件夹" />
                                 <Button Grid.Column="2" Content="浏览…" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
                                         Command="{Binding BrowseInputCommand}" />
                             </Grid>
@@ -37,7 +37,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="默认输出" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBox Grid.Column="1" Height="36" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}" ToolTip="首页没有项目时预填的输出文件夹" />
+                                <TextBox Grid.Column="1" Height="36" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}" ToolTip="首页预填的输出文件夹" />
                                 <Button Grid.Column="2" Content="浏览…" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
                                         Command="{Binding BrowseOutputCommand}" />
                             </Grid>
@@ -48,11 +48,11 @@
                     <TextBlock Text="扫描与播放" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,8" />
                     <Border Style="{StaticResource CardBorderStyle}" Padding="16,14" Margin="0,0,0,16" Background="{DynamicResource SurfaceBrush}">
                         <StackPanel>
-                            <CheckBox Content="默认递归扫描子文件夹（首页可临时修改）" IsChecked="{Binding Recursive, Mode=TwoWay}" Margin="0,0,0,12" />
-                            <CheckBox Content="自动保存（播放位置、入出点、片段与导出状态）" IsChecked="{Binding AutoSave, Mode=TwoWay}" Margin="0,0,0,12"
-                                      ToolTip="开启后播放过程中每 2 秒自动记录播放位置；关闭后仅在暂停、定位、标记等显式操作时保存" />
-                            <CheckBox Content="跳过二次确认弹窗（放弃 / 删除等操作直接执行）" IsChecked="{Binding SkipConfirmDialogs, Mode=TwoWay}" Margin="0,0,0,12"
-                                      ToolTip="开启后不再弹出「放弃当前视频？」「删除片段？」等确认提醒；也可在任意确认弹窗中勾选「本次软件运行期间不再弹出」临时关闭。删除视频始终移入回收站，可从回收站还原" />
+                            <CheckBox Content="默认递归扫描子文件夹" IsChecked="{Binding Recursive, Mode=TwoWay}" Margin="0,0,0,12" />
+                            <CheckBox Content="自动保存进度与片段" IsChecked="{Binding AutoSave, Mode=TwoWay}" Margin="0,0,0,12"
+                                      ToolTip="播放中每 2 秒自动记录播放位置" />
+                            <CheckBox Content="跳过二次确认弹窗" IsChecked="{Binding SkipConfirmDialogs, Mode=TwoWay}" Margin="0,0,0,12"
+                                      ToolTip="放弃、删除等操作直接执行" />
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="96" />
@@ -62,7 +62,7 @@
                                 <TextBlock Text="默认播放速度" FontSize="13" VerticalAlignment="Center" />
                                 <ComboBox Grid.Column="1" Height="36" ItemsSource="{Binding SpeedOptions}" SelectedIndex="{Binding SelectedSpeedIndex, Mode=TwoWay}"
                                           DisplayMemberPath="Label" />
-                                <TextBlock Grid.Column="2" Text="只影响预览播放，不影响导出速度与内容" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                <TextBlock Grid.Column="2" Text="仅影响预览" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
                                            VerticalAlignment="Center" Margin="12,0,0,0" />
                             </Grid>
                         </StackPanel>
@@ -81,7 +81,7 @@
                                 <TextBlock Text="界面主题" FontSize="13" VerticalAlignment="Center" />
                                 <ComboBox Grid.Column="1" Height="36" ItemsSource="{Binding ThemeOptions}" SelectedIndex="{Binding SelectedThemeIndex, Mode=TwoWay}"
                                           DisplayMemberPath="Label" />
-                                <TextBlock Grid.Column="2" Text="保存后立即生效" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                                <TextBlock Grid.Column="2" Text="保存后生效" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="12,0,0,0" />
                             </Grid>
                             <Grid Margin="0,0,0,12">
                                 <Grid.ColumnDefinitions>
@@ -92,8 +92,8 @@
                                 <TextBlock Text="默认标签预设" FontSize="13" VerticalAlignment="Center" />
                                 <ComboBox Grid.Column="1" Height="36" ItemsSource="{Binding PresetOptions}" SelectedIndex="{Binding SelectedPresetIndex, Mode=TwoWay}"
                                           DisplayMemberPath="Name" />
-                                <TextBlock Grid.Column="2" Text="新建片段时若没有「上次选择」，则自动勾选此预设" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                                           VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap" />
+                                <TextBlock Grid.Column="2" Text="新建片段时自动套用" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                           VerticalAlignment="Center" Margin="12,0,0,0" />
                             </Grid>
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -104,15 +104,15 @@
                                 <TextBlock Text="默认音频格式" FontSize="13" VerticalAlignment="Center" />
                                 <ComboBox Grid.Column="1" Height="36" ItemsSource="{Binding AudioFormatOptions}" SelectedIndex="{Binding SelectedAudioFormatIndex, Mode=TwoWay}"
                                           DisplayMemberPath="Label" />
-                                <TextBlock Grid.Column="2" Text="「仅音频模式」下载时默认使用；默认保留原始编码，不额外转码" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                                           VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap" />
+                                <TextBlock Grid.Column="2" Text="仅音频模式的默认格式" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                           VerticalAlignment="Center" Margin="12,0,0,0" />
                             </Grid>
                         </StackPanel>
                     </Border>
 
                     <!-- FFmpeg -->
                     <TextBlock Text="FFmpeg / FFprobe" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,8" />
-                    <Border Style="{StaticResource CardBorderStyle}" Padding="16,14" Margin="0,0,0,6" Background="{DynamicResource SurfaceBrush}">
+                    <Border Style="{StaticResource CardBorderStyle}" Padding="16,14" Margin="0,0,0,16" Background="{DynamicResource SurfaceBrush}">
                         <StackPanel>
                             <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
@@ -122,7 +122,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="ffmpeg 路径" FontSize="13" VerticalAlignment="Center" />
                                 <TextBox Grid.Column="1" Height="36" Text="{Binding FfmpegPath, UpdateSourceTrigger=PropertyChanged}"
-                                         ToolTip="留空 = 自动使用内置 FFmpeg（若存在）或系统 PATH 中的 ffmpeg" />
+                                         ToolTip="留空自动查找" />
                                 <Button Grid.Column="2" Content="浏览…" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
                                         Command="{Binding BrowseFfmpegCommand}" />
                             </Grid>
@@ -134,7 +134,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="ffprobe 路径" FontSize="13" VerticalAlignment="Center" />
                                 <TextBox Grid.Column="1" Height="36" Text="{Binding FfprobePath, UpdateSourceTrigger=PropertyChanged}"
-                                         ToolTip="留空 = 自动使用 ffmpeg 同目录的 ffprobe / 内置 / PATH" />
+                                         ToolTip="留空自动查找" />
                                 <Button Grid.Column="2" Content="浏览…" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
                                         Command="{Binding BrowseFfprobeCommand}" />
                             </Grid>
@@ -162,11 +162,8 @@
                         </StackPanel>
                     </Border>
 
-                    <TextBlock Text="留空路径时按顺序自动查找：软件目录 tools\ffmpeg\bin → 程序目录 ffmpeg → 系统 PATH。导出始终使用 Stream Copy，不会悄悄重新编码。"
-                               FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="2,6,0,0" TextWrapping="Wrap" />
-
                     <!-- 在线视频 -->
-                    <TextBlock Text="在线视频（可选模块）" Style="{StaticResource SectionLabelStyle}" Margin="0,16,0,8" />
+                    <TextBlock Text="在线视频" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,8" />
                     <Border Style="{StaticResource CardBorderStyle}" Padding="16,14" Margin="0,0,0,6" Background="{DynamicResource SurfaceBrush}">
                         <StackPanel>
                             <Grid Margin="0,0,0,10">
@@ -177,7 +174,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="在线导出文件夹" FontSize="13" VerticalAlignment="Center" />
                                 <TextBox Grid.Column="1" Height="36" Text="{Binding OnlineOutputDirectory, UpdateSourceTrigger=PropertyChanged}"
-                                         ToolTip="在线视频片段统一导出到这里；留空时使用数据目录下的 Exports" />
+                                         ToolTip="在线片段导出目录，留空使用默认目录" />
                                 <Button Grid.Column="2" Content="浏览…" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
                                         Command="{Binding BrowseOnlineOutputCommand}" />
                             </Grid>
@@ -185,13 +182,15 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="108" />
                                     <ColumnDefinition Width="220" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="浏览器 Cookie" FontSize="13" VerticalAlignment="Center" />
                                 <ComboBox Grid.Column="1" Height="36" ItemsSource="{Binding CookieBrowserOptions}"
                                           SelectedIndex="{Binding SelectedCookieBrowserIndex, Mode=TwoWay}" DisplayMemberPath="Label" />
-                                <TextBlock Grid.Column="2" Text="需要登录才能解析/下载时，授权读取本机已登录浏览器的 Cookie（建议先关闭浏览器）"
-                                           FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="10,0,0,0" TextWrapping="Wrap" />
+                                <Button Grid.Column="2" Content="从浏览器获取 Cookie" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
+                                        Command="{Binding FetchCookieCommand}"
+                                        ToolTip="自动读取本机已登录浏览器的 Cookie" />
                             </Grid>
                             <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
@@ -201,10 +200,26 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="Cookie 文件" FontSize="13" VerticalAlignment="Center" />
                                 <TextBox Grid.Column="1" Height="36" Text="{Binding CookieFile, UpdateSourceTrigger=PropertyChanged}"
-                                         ToolTip="Netscape 格式的 cookies.txt（可用浏览器扩展导出）；留空 = 不使用" />
+                                         ToolTip="Netscape 格式 cookies.txt（可选）" />
                                 <Button Grid.Column="2" Content="浏览…" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
                                         Command="{Binding BrowseCookieFileCommand}" />
                             </Grid>
+                            <Border Margin="0,0,0,10" CornerRadius="9" Padding="10,8" BorderThickness="1"
+                                    Visibility="{Binding HasCookieMessage, Converter={StaticResource BoolToVis}}">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{DynamicResource DangerSoftBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource DangerBorderBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding CookieOk}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource SuccessSoftBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding CookieMessage}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" LineHeight="18" />
+                            </Border>
                             <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="108" />
@@ -213,7 +228,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="yt-dlp 路径" FontSize="13" VerticalAlignment="Center" />
                                 <TextBox Grid.Column="1" Height="36" Text="{Binding YtDlpPath, UpdateSourceTrigger=PropertyChanged}"
-                                         ToolTip="留空 = 自动查找：数据目录 tools\yt-dlp → 随包 tools\yt-dlp → 系统 PATH" />
+                                         ToolTip="留空自动查找" />
                                 <Button Grid.Column="2" Content="浏览…" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
                                         Command="{Binding BrowseYtDlpCommand}" />
                             </Grid>
@@ -227,18 +242,18 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="缓存上限 MB" FontSize="13" VerticalAlignment="Center" />
                                 <TextBox Grid.Column="1" Height="36" Text="{Binding CacheMaxSizeText, UpdateSourceTrigger=PropertyChanged}"
-                                         ToolTip="下载缓存最大容量（MB）；0 = 不限。超限时只清理未被队列或粗剪项目引用的最旧缓存" />
-                                <TextBlock Grid.Column="2" Text="0 = 不限；只清理未引用缓存" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
+                                         ToolTip="0 = 不限" />
+                                <TextBlock Grid.Column="2" Text="0 = 不限" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
                                            VerticalAlignment="Center" Margin="8,0,12,0" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Grid.Column="3" Text="代理（可选）" FontSize="13" VerticalAlignment="Center" />
                                 <TextBox Grid.Column="4" Height="36" Text="{Binding ProxyUrl, UpdateSourceTrigger=PropertyChanged}"
-                                         ToolTip="例如 http://127.0.0.1:7890；留空 = 使用系统环境变量代理或直连" />
+                                         ToolTip="如 http://127.0.0.1:7890；留空直连" />
                             </Grid>
                             <Grid>
-                                <Button Content="清除已保存的 Cookie 配置" Style="{StaticResource GhostButtonStyle}" Height="32" Padding="10,0" FontSize="12"
+                                <Button Content="清除 Cookie 配置" Style="{StaticResource GhostButtonStyle}" Height="32" Padding="10,0" FontSize="12"
                                         HorizontalAlignment="Left" Command="{Binding ClearCookieCommand}"
-                                        ToolTip="清空上面的浏览器 Cookie 与 Cookie 文件设置（不会删除浏览器自身数据）" />
-                                <TextBlock Text="Cookie 仅本地使用、不上传、不写日志" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
+                                        ToolTip="清空浏览器 Cookie 与 Cookie 文件设置" />
+                                <TextBlock Text="Cookie 仅本地使用" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
                                            HorizontalAlignment="Right" VerticalAlignment="Center" />
                             </Grid>
                             <Border Margin="0,10,0,0" CornerRadius="9" Padding="10,8" Background="{DynamicResource InfoSoftBrush}"
@@ -247,8 +262,6 @@
                             </Border>
                         </StackPanel>
                     </Border>
-                    <TextBlock Text="在线解析使用 yt-dlp（可独立更新），下载完成后由 FFmpeg 合并音视频并交给原有粗剪引擎；本地粗剪不依赖在线模块，断网可正常使用。"
-                               FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="2,6,0,0" TextWrapping="Wrap" />
                 </StackPanel>
             </ScrollViewer>
 
