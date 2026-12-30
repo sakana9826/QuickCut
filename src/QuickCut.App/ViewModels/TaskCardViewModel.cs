@@ -30,6 +30,10 @@ public sealed class TaskCardViewModel : ObservableObject
     public Brush StatusSoftBrush => BrushHelper.ForTaskStatusSoft(Item.Status);
 
     public string KindText => Item.IsOnline ? "在线任务" : (Item.IsLegacy ? "本地项目" : "本地文件夹");
+    public string SourceText => Item.IsOnline ? "在线来源" : "本地来源";
+    public string CountText => Item.IsOnline
+        ? (Item.MediaMode == MediaMode.Audio ? "音频 1 个" : "视频 1 个")
+        : $"视频 {Item.VideoTotal} 个 · 已完成 {Item.VideoDone}";
     public string ModeText => Item.MediaMode == MediaMode.Audio ? "仅音频模式" : "视频模式";
     public string PlatformText => Item.IsOnline ? OnlinePlatformExtensions.ParseKey(Item.Platform ?? "").ToDisplayName() : "";
     public string TypeBadgeText => Item.IsOnline

@@ -61,6 +61,24 @@
             <Setter Property="FontSize" Value="13.5" />
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
         </Style>
+
+        <!-- 右侧抽屉滑入 / 滑出动画 -->
+        <Storyboard x:Key="DrawerSlideIn">
+            <DoubleAnimation Storyboard.TargetName="DrawerPanel" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
+                             From="700" To="0" Duration="0:0:0.22" FillBehavior="Stop">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+        </Storyboard>
+        <Storyboard x:Key="DrawerSlideOut">
+            <DoubleAnimation Storyboard.TargetName="DrawerPanel" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
+                             From="0" To="700" Duration="0:0:0.18" FillBehavior="Stop">
+                <DoubleAnimation.EasingFunction>
+                    <CubicEase EasingMode="EaseIn" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+        </Storyboard>
     </Window.Resources>
 
     <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Background="{DynamicResource WindowBgBrush}">
@@ -157,55 +175,26 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <!-- 导航 -->
+                        <!-- 导航：所有任务统一管理，不再按本地 / 在线拆分成独立入口 -->
                         <StackPanel Grid.Row="1" Margin="0,4,0,0">
-                            <TextBlock Text="主要功能" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="20,4,0,6"
-                                       Visibility="{Binding SidebarExpanded, Converter={StaticResource BoolToVis}}" />
-
                             <Grid Margin="8,0">
                                 <Border CornerRadius="9" Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1"
                                         Visibility="{Binding IsHomeNavActive, Converter={StaticResource BoolToVis}}" />
-                                <Button Style="{StaticResource NavItemStyle}" Command="{Binding NavigateHomeCommand}" ToolTip="首页 · 我的处理任务">
+                                <Button Style="{StaticResource NavItemStyle}" Command="{Binding NavigateHomeCommand}" ToolTip="首页 · 全部任务">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="&#xE80F;" Style="{StaticResource NavGlyphStyle}" />
-                                        <TextBlock Text="首页" Style="{StaticResource NavLabelStyle}"
-                                                   Visibility="{Binding SidebarExpanded, Converter={StaticResource BoolToVis}}" />
-                                    </StackPanel>
-                                </Button>
-                            </Grid>
-
-                            <Grid Margin="8,3,8,0">
-                                <Border CornerRadius="9" Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1"
-                                        Visibility="{Binding IsLocalNavActive, Converter={StaticResource BoolToVis}}" />
-                                <Button Style="{StaticResource NavItemStyle}" Command="{Binding NavigateLocalCommand}" ToolTip="本地视频 · 本地文件夹任务">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE714;" Style="{StaticResource NavGlyphStyle}" />
-                                        <TextBlock Text="本地视频" Style="{StaticResource NavLabelStyle}"
-                                                   Visibility="{Binding SidebarExpanded, Converter={StaticResource BoolToVis}}" />
-                                    </StackPanel>
-                                </Button>
-                            </Grid>
-
-                            <Grid Margin="8,3,8,0">
-                                <Border CornerRadius="9" Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1"
-                                        Visibility="{Binding IsOnlineNavActive, Converter={StaticResource BoolToVis}}" />
-                                <Button Style="{StaticResource NavItemStyle}" Command="{Binding NavigateOnlineCommand}" ToolTip="在线视频 · 视频 / 仅音频模式解析下载">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE774;" Style="{StaticResource NavGlyphStyle}" />
-                                        <TextBlock Text="在线视频" Style="{StaticResource NavLabelStyle}"
+                                        <TextBlock Text="全部任务" Style="{StaticResource NavLabelStyle}"
                                                    Visibility="{Binding SidebarExpanded, Converter={StaticResource BoolToVis}}" />
                                     </StackPanel>
                                 </Button>
                             </Grid>
                         </StackPanel>
 
-                        <!-- 管理功能 + 收起/展开 -->
+                        <!-- 辅助功能（右侧抽屉） + 收起/展开 -->
                         <StackPanel Grid.Row="2" Margin="0,0,0,10">
                             <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="12,0,12,8" />
-                            <TextBlock Text="管理功能" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="20,2,0,6"
-                                       Visibility="{Binding SidebarExpanded, Converter={StaticResource BoolToVis}}" />
 
-                            <Button Style="{StaticResource NavItemStyle}" Margin="8,0" Command="{Binding OpenTagManagerNavCommand}" ToolTip="标签管理 · 标签、颜色、排序与预设">
+                            <Button Style="{StaticResource NavItemStyle}" Margin="8,0" Command="{Binding OpenTagManagerDrawerCommand}" ToolTip="标签管理 · 标签、颜色、排序与预设">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE8EC;" Style="{StaticResource NavGlyphStyle}" />
                                     <TextBlock Text="标签管理" Style="{StaticResource NavLabelStyle}"
@@ -213,7 +202,7 @@
                                 </StackPanel>
                             </Button>
 
-                            <Button Style="{StaticResource NavItemStyle}" Margin="8,3,8,0" Command="{Binding OpenSettingsNavCommand}" ToolTip="设置 · 目录、播放、主题、FFmpeg、yt-dlp、Cookie、代理、缓存">
+                            <Button Style="{StaticResource NavItemStyle}" Margin="8,3,8,0" Command="{Binding OpenSettingsDrawerCommand}" ToolTip="设置 · 目录、播放、主题、FFmpeg、yt-dlp、Cookie、代理、缓存">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE713;" Style="{StaticResource NavGlyphStyle}" />
                                     <TextBlock Text="设置" Style="{StaticResource NavLabelStyle}"
@@ -235,6 +224,43 @@
                 </Border>
 
                 <ContentControl Grid.Column="1" Content="{Binding CurrentPage}" Focusable="False" />
+
+                <!-- 辅助功能抽屉遮罩：点击遮罩关闭，不销毁当前页面内容 -->
+                <Border x:Name="DrawerOverlay" Grid.Row="1" Grid.ColumnSpan="2" Visibility="Collapsed"
+                        Background="{DynamicResource OverlayBackdropBrush}"
+                        MouseLeftButtonDown="DrawerOverlay_MouseLeftButtonDown" />
+
+                <!-- 右侧抽屉：标签管理与设置，宽度固定且不占满窗口 -->
+                <Border x:Name="DrawerPanel" Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Right"
+                        Width="700" Visibility="Collapsed" ClipToBounds="True" Focusable="False"
+                        Background="{DynamicResource WindowBgBrush}"
+                        BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1,0,0,0"
+                        RenderTransformOrigin="1,0">
+                    <Border.RenderTransform>
+                        <TranslateTransform X="700" />
+                    </Border.RenderTransform>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="52" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Background="{DynamicResource SidebarBrush}">
+                            <StackPanel Orientation="Horizontal" Margin="20,0,0,0" VerticalAlignment="Center">
+                                <Border Width="24" Height="24" CornerRadius="7" Background="{DynamicResource AccentBrush}">
+                                    <TextBlock x:Name="DrawerGlyph" Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                               Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock x:Name="DrawerTitle" Text="设置" FontSize="15" FontWeight="Bold"
+                                           Margin="10,0,0,0" VerticalAlignment="Center" />
+                                <TextBlock x:Name="DrawerSubtitle" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
+                                           Margin="14,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="400" />
+                            </StackPanel>
+                            <Button HorizontalAlignment="Right" Style="{StaticResource WindowCloseButtonStyle}" Content="&#xE8BB;"
+                                    Click="DrawerCloseButton_Click" ToolTip="关闭抽屉" />
+                        </Grid>
+                        <ContentControl x:Name="DrawerHost" Grid.Row="1" Focusable="False" />
+                    </Grid>
+                </Border>
             </Grid>
         </Grid>
     </Border>

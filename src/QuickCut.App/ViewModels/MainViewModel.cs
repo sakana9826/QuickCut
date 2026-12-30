@@ -1,9 +1,11 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Input;
 using QuickCut.App.Infrastructure;
 using QuickCut.App.Services;
 using QuickCut.Core.Abstractions;
 using QuickCut.Core.Models;
+using QuickCut.Core.OnlineMedia;
 using QuickCut.Core.OnlineMedia.Models;
 using QuickCut.Core.OnlineMedia.Resolver;
 using QuickCut.Core.OnlineMedia.Services;
@@ -13,7 +15,10 @@ using Serilog;
 
 namespace QuickCut.App.ViewModels;
 
-/// <summary>应用外壳：首页 / 粗剪页切换，设置与标签管理入口，FFmpeg 检测与启动恢复。</summary>
+/// <summary>右侧抽屉当前显示的内容。</summary>
+public enum AppDrawerMode { None, Settings, Tags }
+
+/// <summary>应用外壳：首页 / 粗剪页切换，设置与标签管理抽屉，FFmpeg 检测与启动恢复。</summary>
 public sealed class MainViewModel : ObservableObject
 {
     private readonly IQuickCutRepository _repo;
@@ -29,6 +34,7 @@ public sealed class MainViewModel : ObservableObject
     private readonly IMediaCacheService _cache;
     private readonly TaskBoardService _board;
     private readonly LocalTaskService _localTasks;
+    private readonly VideoScanner _scanner;
 
     private object _currentPage;
     private bool _isBusy;
@@ -85,7 +91,8 @@ public sealed class MainViewModel : ObservableObject
         IMediaCacheService cache,
         TaskBoardService board,
         LocalTaskService localTasks,
-        IWaveformService waveform)
+        IWaveformService waveform,
+        VideoScanner scanner)
     {
         _repo = repo;
         _settingsService = settingsService;
@@ -100,6 +107,7 @@ public sealed class MainViewModel : ObservableObject
         _cache = cache;
         _board = board;
         _localTasks = localTasks;
+        _scanner = scanner;
 
         Home = new HomeViewModel(this, dialogs, repo, board);
         Cut = new CutViewModel(this, repo, analyzer, exporter, playback, thumbnails, settingsService, dialogs, localTasks, waveform);
@@ -112,6 +120,9 @@ public sealed class MainViewModel : ObservableObject
         NavigateOnlineCommand = new AsyncRelayCommand(() => NavigateOnlineAsync(), onError: ex => Log.Warning(ex, "打开在线视频失败"));
         OpenTagManagerNavCommand = new AsyncRelayCommand(() => ShowTagManagerAsync(), onError: ex => Log.Warning(ex, "打开标签管理失败"));
         OpenSettingsNavCommand = new AsyncRelayCommand(() => ShowSettingsAsync(), onError: ex => Log.Warning(ex, "打开设置失败"));
+        OpenTagManagerDrawerCommand = new AsyncRelayCommand(OpenTagManagerDrawerAsync, onError: ex => Log.Warning(ex, "打开标签管理抽屉失败"));
+        OpenSettingsDrawerCommand = new AsyncRelayCommand(OpenSettingsDrawerAsync, onError: ex => Log.Warning(ex, "打开设置抽屉失败"));
+        CloseDrawerCommand = new RelayCommand(CloseDrawer);
 
         _currentPage = Home;
     }
@@ -142,6 +153,70 @@ public sealed class MainViewModel : ObservableObject
         catch (Exception ex) { Log.Warning(ex, "保存侧边栏状态失败"); }
     }
 
+    // ================= 右侧抽屉（标签管理 / 设置，不导航、不销毁当前页面）=================
+
+    private AppDrawerMode _drawerMode = AppDrawerMode.None;
+    private SettingsViewModel? _settingsDrawerViewModel;
+    private TagManagerViewModel? _tagsDrawerViewModel;
+
+    public AppDrawerMode DrawerMode
+    {
+        get => _drawerMode;
+        private set
+        {
+            if (!SetProperty(ref _drawerMode, value)) return;
+            OnPropertyChanged(nameof(IsDrawerOpen));
+        }
+    }
+    public bool IsDrawerOpen => _drawerMode != AppDrawerMode.None;
+    public SettingsViewModel? SettingsDrawerViewModel { get => _settingsDrawerViewModel; private set => SetProperty(ref _settingsDrawerViewModel, value); }
+    public TagManagerViewModel? TagsDrawerViewModel { get => _tagsDrawerViewModel; private set => SetProperty(ref _tagsDrawerViewModel, value); }
+
+    public async Task OpenSettingsDrawerAsync()
+    {
+        if (IsDrawerOpen) return;
+        IReadOnlyList<TagPreset> presets = await _repo.GetPresetsAsync();
+        var vm = new SettingsViewModel(Settings, _ffmpegTools, _dialogs, presets, _paths.RootDirectory);
+        vm.CloseRequested += async ok =>
+        {
+            try
+            {
+                if (ok) await ApplySettingsAsync(vm);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "保存设置抽屉失败");
+                _dialogs.Info("保存设置失败", ex.Message);
+            }
+            CloseDrawer();
+        };
+        SettingsDrawerViewModel = vm;
+        DrawerMode = AppDrawerMode.Settings;
+    }
+
+    public async Task OpenTagManagerDrawerAsync()
+    {
+        if (IsDrawerOpen) return;
+        var vm = new TagManagerViewModel(_repo, _dialogs);
+        await vm.LoadAsync();
+        vm.CloseRequested += async _ =>
+        {
+            CloseDrawer();
+            try { await Cut.RefreshTagsAsync(); }
+            catch (Exception ex) { Log.Warning(ex, "刷新标签失败"); }
+        };
+        TagsDrawerViewModel = vm;
+        DrawerMode = AppDrawerMode.Tags;
+    }
+
+    public void CloseDrawer()
+    {
+        if (!IsDrawerOpen) return;
+        DrawerMode = AppDrawerMode.None;
+        SettingsDrawerViewModel = null;
+        TagsDrawerViewModel = null;
+    }
+
     public bool IsHomeNavActive => ReferenceEquals(CurrentPage, Home) && Home.IsAllScope;
     public bool IsLocalNavActive => ReferenceEquals(CurrentPage, Home) && Home.IsLocalScope;
     public bool IsOnlineNavActive => IsOnlinePage;
@@ -152,6 +227,9 @@ public sealed class MainViewModel : ObservableObject
     public AsyncRelayCommand NavigateOnlineCommand { get; }
     public AsyncRelayCommand OpenTagManagerNavCommand { get; }
     public AsyncRelayCommand OpenSettingsNavCommand { get; }
+    public ICommand OpenTagManagerDrawerCommand { get; private set; }
+    public ICommand OpenSettingsDrawerCommand { get; private set; }
+    public ICommand CloseDrawerCommand { get; private set; }
 
     private void RaiseNavState()
     {
@@ -594,6 +672,96 @@ public sealed class MainViewModel : ObservableObject
 
     // ================= 统一任务列表：新建 / 继续 / 放弃 / 删除 =================
 
+    /// <summary>唯一的主要任务创建入口：两步式弹窗，先选来源再填对应配置。</summary>
+    public async Task NewTaskAsync()
+    {
+        if (IsBusy) return;
+        Home.ClearError();
+        var vm = new NewTaskDialogViewModel(this, _dialogs, _scanner, _resolver);
+        _dialogs.ShowNewTask(vm);
+        await RefreshHomeAsync();
+    }
+
+    /// <summary>创建（或复用）本地文件夹任务并同步视频；复用 LocalTaskService，不重复扫描逻辑。</summary>
+    public async Task<(bool Ok, string Error, ProjectTask? Task, IReadOnlyList<VideoItem>? Videos)> CreateLocalTaskAsync(
+        string inputRaw, string outputRaw, bool recursive)
+    {
+        if (IsBusy) return (false, "已有任务正在处理，请稍候。", null, null);
+        Home.ClearError();
+
+        string input, output;
+        try
+        {
+            input = PathSafety.NormalizeDirectory(inputRaw);
+            output = PathSafety.NormalizeDirectory(outputRaw);
+        }
+        catch (Exception ex) { return (false, "文件夹路径无效：" + ex.Message, null, null); }
+        var check = PathSafety.ValidateInputOutput(input, output);
+        if (!check.IsValid) return (false, check.Message, null, null);
+        if (!Directory.Exists(input)) return (false, "输入文件夹不存在：" + input, null, null);
+        if (!_ffmpegResult.Success)
+            return (false, "FFmpeg / FFprobe 不可用：" + _ffmpegResult.ErrorMessage + " 请先在「设置」中指定路径并检测。", null, null);
+
+        IsBusy = true;
+        Home.IsBusy = true;
+        try
+        {
+            Settings.DefaultInputDirectory = input;
+            Settings.DefaultOutputDirectory = output;
+            Settings.RecursiveScan = recursive;
+            try { await _settingsService.SaveAsync(Settings); }
+            catch (Exception ex) { Log.Warning(ex, "保存设置失败"); }
+
+            var task = await _localTasks.EnsureTaskAsync(input, output, recursive);
+            var sync = await _localTasks.SyncTaskAsync(task);
+            if (sync.Videos.Count == 0)
+                return (false, "输入文件夹里没有找到支持的视频（MP4 / MOV / MKV / AVI）。" +
+                               (recursive ? "" : "如果视频在子文件夹里，可在「设置」勾选「递归扫描子文件夹」。"), null, null);
+            Log.Information("本地任务同步：{Task} 新增 {Added}，移除 {Removed}，共 {Total}", task.Name, sync.AddedCount, sync.RemovedCount, sync.Videos.Count);
+            await RefreshHomeAsync();
+            return (true, "", sync.Task, sync.Videos);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "创建本地任务失败");
+            return (false, "无法创建本地任务：" + ex.Message, null, null);
+        }
+        finally
+        {
+            IsBusy = false;
+            Home.IsBusy = false;
+        }
+    }
+
+    /// <summary>通过统一入口创建在线视频 / 仅音频任务；复用现有解析、下载与缓存服务。</summary>
+    public async Task<(bool Ok, string Error)> CreateOnlineTaskAsync(string url, MediaMode mode, string audioFormat, MediaFormat? format)
+    {
+        if (IsBusy) return (false, "已有任务正在处理，请稍候。");
+        try
+        {
+            var result = await _download.AddUrlAsync(url, mode, audioFormat);
+            if (mode == MediaMode.Video && format is not null &&
+                !string.IsNullOrWhiteSpace(format.Id) && !string.Equals(format.Id, "best", StringComparison.OrdinalIgnoreCase))
+            {
+                await _download.SetFormatAsync(result.Task.Id, format);
+            }
+            // 同步在线队列视图（不切换当前页面），并刷新首页统一任务列表
+            await Online.ActivateAsync();
+            await RefreshHomeAsync();
+            return (true, result.Message);
+        }
+        catch (OnlineMediaException ex)
+        {
+            Log.Warning("新建在线任务解析失败：{Message}", ex.Message);
+            return (false, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "新建在线任务失败");
+            return (false, OnlineErrorMapper.ParseFallback);
+        }
+    }
+
     /// <summary>「新建本地任务」：选择输入文件夹（复用上次输出目录，必要时再选输出文件夹）→ 建任务 → 扫描 → 进入粗剪。</summary>
     public async Task NewLocalTaskAsync()
     {
@@ -623,63 +791,13 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>创建/复用本地文件夹任务并进入粗剪（扫描文件夹，保留已有进度与片段）。</summary>
     public async Task StartLocalTaskAsync(string inputRaw, string outputRaw, bool recursive)
     {
-        if (IsBusy) return;
-        Home.ClearError();
-
-        string input, output;
-        try
+        var (ok, error, task, videos) = await CreateLocalTaskAsync(inputRaw, outputRaw, recursive);
+        if (!ok || task is null || videos is null)
         {
-            input = PathSafety.NormalizeDirectory(inputRaw);
-            output = PathSafety.NormalizeDirectory(outputRaw);
-        }
-        catch (Exception ex)
-        {
-            Home.SetError("文件夹路径无效：" + ex.Message);
+            Home.SetError(string.IsNullOrEmpty(error) ? "无法开始本地任务。" : error);
             return;
         }
-        var check = PathSafety.ValidateInputOutput(input, output);
-        if (!check.IsValid) { Home.SetError(check.Message); return; }
-        if (!Directory.Exists(input)) { Home.SetError("输入文件夹不存在：" + input); return; }
-
-        if (!_ffmpegResult.Success)
-        {
-            Home.SetError("FFmpeg / FFprobe 不可用：" + _ffmpegResult.ErrorMessage + " 请先在「设置」中指定路径并检测。");
-            await ShowSettingsAsync();
-            return;
-        }
-
-        IsBusy = true;
-        Home.IsBusy = true;
-        try
-        {
-            Settings.DefaultInputDirectory = input;
-            Settings.DefaultOutputDirectory = output;
-            Settings.RecursiveScan = recursive;
-            try { await _settingsService.SaveAsync(Settings); }
-            catch (Exception ex) { Log.Warning(ex, "保存设置失败"); }
-
-            var task = await _localTasks.EnsureTaskAsync(input, output, recursive);
-            var sync = await _localTasks.SyncTaskAsync(task);
-            if (sync.Videos.Count == 0)
-            {
-                Home.SetError("输入文件夹里没有找到支持的视频（MP4 / MOV / MKV / AVI）。" +
-                              (recursive ? "" : "如果视频在子文件夹里，请到「设置」勾选「递归扫描子文件夹」。"));
-                await RefreshHomeAsync();
-                return;
-            }
-            Log.Information("本地任务同步：{Task} 新增 {Added}，移除 {Removed}，共 {Total}", task.Name, sync.AddedCount, sync.RemovedCount, sync.Videos.Count);
-            await EnterCutForTaskAsync(sync.Task, sync.Videos);
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "新建本地任务失败");
-            Home.SetError("无法开始本地任务：" + ex.Message);
-        }
-        finally
-        {
-            IsBusy = false;
-            Home.IsBusy = false;
-        }
+        await EnterCutForTaskAsync(task, videos);
     }
 
     /// <summary>把本地文件夹任务装载进粗剪页：恢复当前视频 / 播放位置 / 未导出片段。</summary>
@@ -721,7 +839,8 @@ public sealed class MainViewModel : ObservableObject
         }
         if (item.IsOnline)
         {
-            await NavigateOnlineAsync();
+            // 直接按该在线任务的 ID 恢复下载/粗剪状态，不导航到独立在线页，不串用其它任务
+            await Online.ActivateAsync();
             await StartOnlineCutAsync(item.OnlineTaskId);
             return;
         }
@@ -910,24 +1029,29 @@ public sealed class MainViewModel : ObservableObject
             IReadOnlyList<TagPreset> presets = await _repo.GetPresetsAsync();
             var vm = new SettingsViewModel(Settings, _ffmpegTools, _dialogs, presets, _paths.RootDirectory);
             if (!_dialogs.ShowSettings(vm)) return;
-
-            Settings = vm.BuildResult();
-            SettingsService.Normalize(Settings);
-            await _settingsService.SaveAsync(Settings);
-            ThemeManager.Apply(Settings.Theme);
-            _ffmpegTools.Configure(Settings.FfmpegPath, Settings.FfprobePath);
-            _ffmpegResult = await _ffmpegTools.DetectAsync(Settings.FfmpegPath, Settings.FfprobePath);
-            ApplyFfmpegResultToHome();
-            ApplyOnlineTools();
-            Cut.ApplySettings(Settings);
-            if (!IsCutPage) await Home.RefreshAsync();
-            await Online.OnSettingsChangedAsync();
+            await ApplySettingsAsync(vm);
         }
         catch (Exception ex)
         {
             Log.Error(ex, "保存设置失败");
             _dialogs.Info("保存设置失败", ex.Message);
         }
+    }
+
+    /// <summary>设置保存后的统一生效路径（模态设置窗与右侧设置抽屉共用）。</summary>
+    private async Task ApplySettingsAsync(SettingsViewModel vm)
+    {
+        Settings = vm.BuildResult();
+        SettingsService.Normalize(Settings);
+        await _settingsService.SaveAsync(Settings);
+        ThemeManager.Apply(Settings.Theme);
+        _ffmpegTools.Configure(Settings.FfmpegPath, Settings.FfprobePath);
+        _ffmpegResult = await _ffmpegTools.DetectAsync(Settings.FfmpegPath, Settings.FfprobePath);
+        ApplyFfmpegResultToHome();
+        ApplyOnlineTools();
+        Cut.ApplySettings(Settings);
+        if (!IsCutPage) await Home.RefreshAsync();
+        await Online.OnSettingsChangedAsync();
     }
 
     public async Task ShowTagManagerAsync()

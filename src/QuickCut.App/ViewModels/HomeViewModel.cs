@@ -51,6 +51,7 @@ public sealed class HomeViewModel : ObservableObject
         OnlineEntryCommand = new AsyncRelayCommand(() => _owner.NavigateOnlineAsync(), () => !IsBusy, ex => SetError("无法打开在线视频：" + ex.Message));
         LocalEntryCommand = new AsyncRelayCommand(() => _owner.NewLocalTaskAsync(), () => !IsBusy, ex => SetError("无法新建本地任务：" + ex.Message));
         NewLocalTaskCommand = new AsyncRelayCommand(() => _owner.NewLocalTaskAsync(), () => !IsBusy, ex => SetError("无法新建本地任务：" + ex.Message));
+        NewTaskCommand = new AsyncRelayCommand(() => _owner.NewTaskAsync(), () => !IsBusy, ex => SetError("无法新建任务：" + ex.Message));
         OpenTagManagerCommand = new AsyncRelayCommand(() => _owner.ShowTagManagerAsync(), onError: ex => SetError("打开标签管理失败：" + ex.Message));
         RefreshFfmpegCommand = new AsyncRelayCommand(() => _owner.RedetectFfmpegAsync(), onError: ex => _owner.Home.SetFfmpegStatus("检测失败：" + ex.Message, false));
         RefreshCommand = new AsyncRelayCommand(() => _owner.RefreshHomeAsync(), onError: ex => SetError("刷新任务列表失败：" + ex.Message));
@@ -78,10 +79,8 @@ public sealed class HomeViewModel : ObservableObject
     }
     public bool IsAllScope => _scope == HomeScope.All;
     public bool IsLocalScope => _scope == HomeScope.Local;
-    public string ScopeTitle => IsLocalScope ? "本地视频任务" : "我的处理任务";
-    public string ScopeSubtitle => IsLocalScope
-        ? "只显示本地文件夹任务；点「新建本地任务」选择文件夹后开始粗剪"
-        : "本地文件夹任务与在线视频任务统一在这里排队，随时继续处理";
+    public string ScopeTitle => "我的处理任务";
+    public string ScopeSubtitle => "本地视频、在线视频与在线音频任务统一在这里排队，随时继续处理";
 
     public string ActiveFilter => _filter;
     public bool IsFilterAll => _filter == "all";
@@ -138,9 +137,7 @@ public sealed class HomeViewModel : ObservableObject
     }
     public bool IsEmpty => Tasks.Count == 0;
     public bool HasTasks => Tasks.Count > 0;
-    public string EmptyText => IsLocalScope
-        ? "还没有本地任务：点击右上角「新建本地任务」，选择一个放原视频的文件夹即可开始。"
-        : "还没有处理任务：点「新建本地任务」选择本地文件夹，或点「添加在线视频」粘贴链接解析下载。";
+    public string EmptyText => "还没有处理任务：点击右上角「＋ 新建任务」，选择本地视频或在线视频来源即可创建。";
 
     public bool IsBusy
     {
@@ -193,6 +190,7 @@ public sealed class HomeViewModel : ObservableObject
     public AsyncRelayCommand OnlineEntryCommand { get; }
     public AsyncRelayCommand LocalEntryCommand { get; }
     public AsyncRelayCommand NewLocalTaskCommand { get; }
+    public AsyncRelayCommand NewTaskCommand { get; }
     public AsyncRelayCommand OpenTagManagerCommand { get; }
     public AsyncRelayCommand RefreshFfmpegCommand { get; }
     public AsyncRelayCommand RefreshCommand { get; }

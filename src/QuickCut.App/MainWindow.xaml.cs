@@ -1,7 +1,10 @@
 ﻿using System.ComponentModel;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using QuickCut.App.ViewModels;
+using QuickCut.App.Views;
 using Serilog;
 
 namespace QuickCut.App;
@@ -10,12 +13,15 @@ public partial class MainWindow : Window
 {
     private readonly MainViewModel _vm;
     private bool _closeConfirmed;
+    private AppDrawerMode _shownDrawer = AppDrawerMode.None;
+    private Storyboard? _activeDrawerStoryboard;
 
     public MainWindow(MainViewModel vm)
     {
         InitializeComponent();
         _vm = vm;
         DataContext = vm;
+        _vm.PropertyChanged += OnVmPropertyChanged;
 
         Loaded += async (_, _) =>
         {
@@ -24,7 +30,70 @@ public partial class MainWindow : Window
         };
         StateChanged += (_, _) => UpdateMaximizeGlyph();
         Closing += OnClosing;
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && _vm.IsDrawerOpen)
+            {
+                _vm.CloseDrawerCommand.Execute(null);
+                e.Handled = true;
+            }
+        };
     }
+
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.DrawerMode))
+            Dispatcher.BeginInvoke(new Action(UpdateDrawer));
+    }
+
+    /// <summary>同步右侧抽屉内容；抽屉覆盖在当前页面之上，不切换 CurrentPage、不销毁页面状态。</summary>
+    private void UpdateDrawer()
+    {
+        var mode = _vm.DrawerMode;
+        if (mode == _shownDrawer) return;
+        _activeDrawerStoryboard?.Stop(this);
+        _shownDrawer = mode;
+
+        if (mode == AppDrawerMode.None)
+        {
+            DrawerOverlay.Visibility = Visibility.Collapsed;
+            var outSb = ((Storyboard)FindResource("DrawerSlideOut")).Clone();
+            _activeDrawerStoryboard = outSb;
+            outSb.Completed += (_, _) =>
+            {
+                if (_vm.IsDrawerOpen) return;
+                DrawerPanel.Visibility = Visibility.Collapsed;
+                DrawerHost.Content = null;
+            };
+            outSb.Begin(this);
+            return;
+        }
+
+        bool settings = mode == AppDrawerMode.Settings;
+        DrawerGlyph.Text = settings ? "\uE713" : "\uE8EC";
+        DrawerTitle.Text = settings ? "设置" : "标签管理";
+        DrawerSubtitle.Text = settings
+            ? "默认文件夹、扫描、播放、主题、FFmpeg 与在线视频"
+            : "标签、颜色、排序与预设（修改即时生效）";
+        DrawerHost.Content = settings
+            ? new SettingsPanel { DataContext = _vm.SettingsDrawerViewModel }
+            : new TagManagerPanel { DataContext = _vm.TagsDrawerViewModel };
+        DrawerOverlay.Visibility = Visibility.Visible;
+        DrawerPanel.Visibility = Visibility.Visible;
+        ((TranslateTransform)DrawerPanel.RenderTransform).X = 700;
+
+        var inSb = ((Storyboard)FindResource("DrawerSlideIn")).Clone();
+        _activeDrawerStoryboard = inSb;
+        inSb.Begin(this);
+    }
+
+    private void DrawerOverlay_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _vm.CloseDrawerCommand.Execute(null);
+        e.Handled = true;
+    }
+
+    private void DrawerCloseButton_Click(object sender, RoutedEventArgs e) => _vm.CloseDrawerCommand.Execute(null);
 
     private void UpdateMaximizeGlyph()
     {

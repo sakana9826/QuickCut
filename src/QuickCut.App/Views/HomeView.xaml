@@ -81,18 +81,11 @@
                         <TextBlock Text="{Binding ScopeSubtitle}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="1,6,0,0" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Style="{StaticResource PrimaryButtonStyle}" Height="42" Padding="18,0" Command="{Binding NewLocalTaskCommand}"
-                                ToolTip="选择本地输入文件夹（放原视频）与输出文件夹，创建新的本地处理任务">
+                        <Button Style="{StaticResource PrimaryButtonStyle}" Height="42" Padding="20,0" Command="{Binding NewTaskCommand}"
+                                ToolTip="统一新建任务入口：先选择本地视频或在线视频，再按来源填写配置">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
-                                <TextBlock Text="新建本地任务" Margin="8,0,0,0" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource SecondaryButtonStyle}" Height="42" Padding="18,0" Margin="10,0,0,0" Command="{Binding OnlineEntryCommand}"
-                                ToolTip="打开在线视频页，粘贴链接后选择视频 / 仅音频模式解析并加入任务">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
-                                <TextBlock Text="添加在线视频" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                <TextBlock Text="＋" FontSize="17" FontWeight="Bold" VerticalAlignment="Center" />
+                                <TextBlock Text="新建任务" Margin="8,0,0,0" FontSize="13.5" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -233,13 +226,15 @@
                                                        Margin="10,0,0,0" VerticalAlignment="Center" />
                                         </Grid>
 
-                                        <!-- 元信息 -->
+                                        <!-- 元信息：来源 / 数量 / 已完成片段 / 最近操作 -->
                                         <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                            <TextBlock Text="{Binding SourceText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                            <TextBlock Text=" · " FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                            <TextBlock Text="{Binding CountText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                            <TextBlock Text=" · " FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
                                             <TextBlock Text="{Binding ClipText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
                                             <TextBlock Text=" · " FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
                                             <TextBlock Text="{Binding LastAccessedText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
-                                            <TextBlock Text=" · " FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
-                                            <TextBlock Text="{Binding CreatedText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
                                         </StackPanel>
 
                                         <TextBlock Text="{Binding ErrorMessage}" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" Margin="0,6,0,0"
@@ -301,6 +296,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Ellipse Width="9" Height="9" VerticalAlignment="Center">
                             <Ellipse.Style>
@@ -316,15 +312,17 @@
                         </Ellipse>
                         <TextBlock Grid.Column="1" Text="{Binding FfmpegText}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}"
                                    Margin="10,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding FfmpegText}" />
-                        <Button Grid.Column="2" Content="刷新列表" Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="12"
-                                Command="{Binding RefreshCommand}" ToolTip="重新读取任务列表与状态" />
-                        <Button Grid.Column="3" Content="重新检测" Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="12"
+                        <Button Grid.Column="2" Content="在线下载与缓存" Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="12"
+                                Command="{Binding OnlineEntryCommand}" ToolTip="辅助管理：查看在线下载队列、更新 yt-dlp、清理未使用缓存" />
+                        <Button Grid.Column="3" Content="刷新列表" Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="12"
+                                Margin="6,0,0,0" Command="{Binding RefreshCommand}" ToolTip="重新读取任务列表与状态" />
+                        <Button Grid.Column="4" Content="重新检测" Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="12"
                                 Margin="6,0,0,0" Command="{Binding RefreshFfmpegCommand}" />
                     </Grid>
                 </Border>
 
                 <TextBlock Margin="2,12,0,0" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                           Text="提示：任务按最近操作时间倒序排列；继续处理会恢复本地任务的视频列表 / 播放位置 / 未导出片段，在线任务恢复下载文件 / 模式 / 标签 / 待导出片段，不重新下载已完整存在的缓存，也不覆盖已成功导出的文件。" />
+                           Text="提示：本地视频、在线视频与在线音频任务统一按最近操作时间倒序排列；「继续处理」只恢复该任务自己的视频列表 / 播放位置 / 未导出片段（在线任务恢复下载文件、模式、标签与待导出片段），不重新下载已完整存在的缓存，也不覆盖已成功导出的文件。" />
             </StackPanel>
         </Grid>
     </ScrollViewer>

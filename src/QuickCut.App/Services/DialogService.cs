@@ -14,6 +14,7 @@ public interface IDialogService
     string? PickFolder(string title, string? initialDirectory);
     string? PickFile(string title, string filter, string? initialDirectory);
     bool ShowClipConfirm(ClipConfirmViewModel vm);
+    bool ShowNewTask(NewTaskDialogViewModel vm);
     bool ShowTagManager(TagManagerViewModel vm);
     bool ShowSettings(SettingsViewModel vm);
 }
@@ -92,6 +93,13 @@ public sealed class DialogService : IDialogService
     public bool ShowClipConfirm(ClipConfirmViewModel vm)
     {
         var w = new ClipConfirmWindow(vm);
+        if (Owner is not null) w.Owner = Owner;
+        return w.ShowDialog() == true;
+    }
+
+    public bool ShowNewTask(NewTaskDialogViewModel vm)
+    {
+        var w = new NewTaskDialog(vm);
         if (Owner is not null) w.Owner = Owner;
         return w.ShowDialog() == true;
     }
