@@ -73,7 +73,6 @@ public sealed class NewTaskDialogViewModel : ObservableObject
 
         ChooseLocalCommand = new RelayCommand(() => ChooseSource("local"));
         ChooseOnlineCommand = new RelayCommand(() => ChooseSource("online"));
-        BackCommand = new RelayCommand(Back);
         CancelCommand = new RelayCommand(() => CloseRequested?.Invoke(false));
         BrowseLocalInputCommand = new RelayCommand(BrowseLocalInput);
         BrowseLocalOutputCommand = new RelayCommand(BrowseLocalOutput);
@@ -129,12 +128,6 @@ public sealed class NewTaskDialogViewModel : ObservableObject
         OnPropertyChanged(nameof(IsOnlineSource));
         SetStatus("", false);
         Step = 2;
-    }
-
-    private void Back()
-    {
-        SetStatus("", false);
-        Step = 1;
     }
 
     // ===== 本地视频配置 =====
@@ -357,7 +350,6 @@ public sealed class NewTaskDialogViewModel : ObservableObject
 
     public RelayCommand ChooseLocalCommand { get; }
     public RelayCommand ChooseOnlineCommand { get; }
-    public RelayCommand BackCommand { get; }
     public RelayCommand CancelCommand { get; }
     public RelayCommand BrowseLocalInputCommand { get; }
     public RelayCommand BrowseLocalOutputCommand { get; }

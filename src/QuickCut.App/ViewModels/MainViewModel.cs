@@ -108,6 +108,7 @@ public sealed class MainViewModel : ObservableObject
         _board = board;
         _localTasks = localTasks;
         _scanner = scanner;
+        ConfirmPolicy.SuppressBySettings = () => Settings.SkipConfirmDialogs;
 
         Home = new HomeViewModel(this, dialogs, repo, board);
         Cut = new CutViewModel(this, repo, analyzer, exporter, playback, thumbnails, settingsService, dialogs, localTasks, waveform);

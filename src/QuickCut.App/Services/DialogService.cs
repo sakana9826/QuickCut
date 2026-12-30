@@ -32,7 +32,9 @@ public sealed class DialogService : IDialogService
 
     public bool Confirm(string title, string message, string okText = "确定", string cancelText = "取消", bool danger = false)
     {
-        var w = new MessageWindow(title, message, okText, cancelText, danger);
+        if (ConfirmPolicy.IsSuppressed) return true;
+        var w = new MessageWindow(title, message, okText, cancelText, danger,
+            suppressed => ConfirmPolicy.SuppressForSession = suppressed);
         if (Owner is not null) w.Owner = Owner;
         return w.ShowDialog() == true;
     }

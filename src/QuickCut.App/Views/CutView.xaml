@@ -489,17 +489,25 @@
                 <TextBlock Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="18,0,18,0" FontSize="12"
                            Foreground="{DynamicResource TextSecondaryBrush}" Text="{Binding ClipStatusLine}" />
 
-                <!-- 放弃当前视频 + 完成当前视频 -->
+                <!-- 放弃当前视频 + 删除视频（回收站） + 完成当前视频 -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource SecondaryButtonStyle}" Height="44" Padding="15,0" Margin="0,0,10,0" FontSize="13"
+                    <Button Style="{StaticResource SecondaryButtonStyle}" Height="44" Padding="12,0" Margin="0,0,8,0" FontSize="12.5"
                             Command="{Binding AbandonVideoCommand}" Foreground="{DynamicResource DangerBrush}" BorderBrush="{DynamicResource DangerBorderBrush}"
                             ToolTip="放弃当前视频：从处理队列移除，未导出的片段一并放弃；原始视频不会被删除，已成功导出的片段会保留">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE74D;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
-                            <TextBlock Text="放弃当前视频" Margin="8,0,0,0" VerticalAlignment="Center" />
+                            <TextBlock Text="放弃当前视频" Margin="7,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <Button Style="{StaticResource PrimaryButtonStyle}" Height="44" Padding="20,0" Command="{Binding CompleteVideoCommand}"
+                    <Button Style="{StaticResource DangerButtonStyle}" Height="44" Padding="11,0" Margin="0,0,8,0" FontSize="12.5"
+                            Command="{Binding DeleteVideoCommand}"
+                            ToolTip="删除当前视频：原始文件移入 Windows 回收站（可还原）；未导出片段记录一并清理，已成功导出的片段保留">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE107;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="删除视频" Margin="7,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource PrimaryButtonStyle}" Height="44" Padding="18,0" Command="{Binding CompleteVideoCommand}"
                             ToolTip="检查片段 / 输出目录 / 文件名冲突后，按列表顺序批量导出；全部成功后自动进入下一个视频">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />

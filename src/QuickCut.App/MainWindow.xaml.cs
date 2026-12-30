@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using LibVLCSharp.WPF;
 using QuickCut.App.ViewModels;
 using QuickCut.App.Views;
 using Serilog;
@@ -46,6 +47,33 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(new Action(UpdateDrawer));
     }
 
+    private static T? FindVisual<T>(DependencyObject root) where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T found) return found;
+            var nested = FindVisual<T>(child);
+            if (nested is not null) return nested;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// LibVLC 的 VideoView 是原生子窗口（HwndHost），会始终盖在 WPF 遮罩与抽屉之上（airspace 问题）。
+    /// 抽屉打开时临时隐藏其窗口、关闭时恢复，不改变播放器绑定与播放状态。
+    /// </summary>
+    private void SetVideoPreviewHidden(bool hidden)
+    {
+        try
+        {
+            var view = FindVisual<VideoView>(this);
+            if (view is not null) view.Visibility = hidden ? Visibility.Hidden : Visibility.Visible;
+        }
+        catch (Exception ex) { Log.Warning(ex, "切换抽屉时调整视频预览可见性失败"); }
+    }
+
     /// <summary>同步右侧抽屉内容；抽屉覆盖在当前页面之上，不切换 CurrentPage、不销毁页面状态。</summary>
     private void UpdateDrawer()
     {
@@ -76,11 +104,13 @@ public partial class MainWindow : Window
                 if (ReferenceEquals(_activeDrawerStoryboard, outSb)) _activeDrawerStoryboard = null;
                 DrawerPanel.Visibility = Visibility.Collapsed;
                 DrawerHost.Content = null;
+                SetVideoPreviewHidden(false);
             };
             outSb.Begin(this);
             return;
         }
 
+        SetVideoPreviewHidden(true);
         bool settings = mode == AppDrawerMode.Settings;
         DrawerGlyph.Text = settings ? "\uE713" : "\uE8EC";
         DrawerTitle.Text = settings ? "设置" : "标签管理";

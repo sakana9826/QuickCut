@@ -216,8 +216,6 @@
             <Border Grid.Row="3" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
                 <Grid Margin="24,0,24,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Content="返回上一步" Style="{StaticResource GhostButtonStyle}" Height="36" Padding="12,0"
-                                Visibility="{Binding IsStep2, Converter={StaticResource BoolToVis}}" Command="{Binding BackCommand}" />
                         <Button Content="取消" Style="{StaticResource SecondaryButtonStyle}" Height="36" MinWidth="88" Command="{Binding CancelCommand}" />
                     </StackPanel>
                     <Button HorizontalAlignment="Right" Content="创建任务" Style="{StaticResource PrimaryButtonStyle}" Height="38" MinWidth="132"

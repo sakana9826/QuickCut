@@ -86,6 +86,17 @@ public sealed class AutomationRunner
 
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc cb, IntPtr lParam);
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHQUERYRBINFO { public int cbSize; public long i64Size; public long i64NumItems; }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHQueryRecycleBin(string pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
+
+    private static long RecycleBinItemCount(string driveRoot)
+    {
+        var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
+        return SHQueryRecycleBin(driveRoot, ref info) == 0 ? info.i64NumItems : -1;
+    }
+
     private readonly MainWindow _window;
     private readonly MainViewModel _vm;
     private readonly string _scenario;
@@ -307,6 +318,7 @@ public sealed class AutomationRunner
                 case "settings_online": await RunSettingsOnlineAsync(); break;
                 case "online_recover": await RunOnlineRecoverAsync(); break;
                 case "ui_v13": await RunUiV13Async(); break;
+                case "ui_v131": await RunUiV131Async(); break;
                 default: Check(false, "未知场景：" + _scenario); break;
             }
         }
@@ -1593,5 +1605,130 @@ public sealed class AutomationRunner
         await FireAsync(() => step1Vm.CancelCommand.Execute(null));
         await WaitUntilAsync(() => !step1Dlg.IsVisible, 3000, "关闭本地新建弹窗");
         Check(_vm.Home.IsNewTaskMenuOpen == false, "关闭弹窗后下拉菜单状态复位");
+    }
+
+    // =====================================================================
+    // 场景 10：v1.3.1 交互修复（无返回上一步、确认免弹开关与会话勾选、删除视频进回收站）
+    // =====================================================================
+    private static List<CheckBox> CollectCheckBoxes(DependencyObject root)
+    {
+        var list = new List<CheckBox>();
+        void Walk(DependencyObject d)
+        {
+            int count = VisualTreeHelper.GetChildrenCount(d);
+            for (int i = 0; i < count; i++)
+            {
+                var child = VisualTreeHelper.GetChild(d, i);
+                if (child is CheckBox cb) list.Add(cb);
+                Walk(child);
+            }
+        }
+        Walk(root);
+        return list;
+    }
+
+    private async Task RunUiV131Async()
+    {
+        ConfirmPolicy.ResetSession();
+
+        // 1) 新建任务弹窗不再有「返回上一步」
+        await FireAsync(() => { _ = _vm.NewTaskAsync("local"); });
+        var dlg = await WaitForWindowAsync<NewTaskDialog>(5000);
+        Check(dlg is not null, "打开新建本地任务弹窗");
+        if (dlg is null) return;
+        var dialogButtons = CollectButtons(dlg);
+        Check(dialogButtons.All(b => !((b.Content?.ToString() ?? "").Contains("返回上一步"))),
+            "新建任务弹窗已去掉「返回上一步」按钮");
+        await FireAsync(() => ((NewTaskDialogViewModel)dlg.DataContext).CancelCommand.Execute(null));
+        await WaitUntilAsync(() => !dlg.IsVisible, 3000, "关闭新建任务弹窗");
+
+        // 2) 准备 3 个测试视频，进入粗剪页
+        string srcMedia = Path.GetFullPath(Environment.GetEnvironmentVariable("QUICKCUT_TEST_MEDIA")
+            ?? Path.Combine(AppContext.BaseDirectory, "testdata"));
+        string mediaDir = Path.Combine(_outDir, "media_delete");
+        string outputDir = Path.Combine(_outDir, "output_delete");
+        if (Directory.Exists(mediaDir)) Directory.Delete(mediaDir, true);
+        Directory.CreateDirectory(mediaDir);
+        Directory.CreateDirectory(outputDir);
+        string[] sources = { "1_重庆旅游.mp4", "2_葛仙村.mp4", "3_山城步道.mov" };
+        foreach (var name in sources)
+        {
+            string src = Path.Combine(srcMedia, name);
+            Check(File.Exists(src), "找到测试素材：" + name);
+            if (!File.Exists(src)) return;
+            File.Copy(src, Path.Combine(mediaDir, name), true);
+        }
+        var files = Directory.GetFiles(mediaDir).OrderBy(f => f, StringComparer.Ordinal).ToList();
+        string firstFile = files[0], secondFile = files[1], thirdFile = files[2];
+        string driveRoot = Path.GetPathRoot(firstFile)!;
+        long rbBefore = RecycleBinItemCount(driveRoot);
+        Note($"回收站基线：驱动器 {driveRoot}，项目数 {rbBefore}");
+
+        _vm.Home.InputDirectory = mediaDir;
+        _vm.Home.OutputDirectory = outputDir;
+        await _vm.StartCutAsync();
+        bool entered = await WaitUntilAsync(() => _vm.IsCutPage && _vm.Cut.CurrentVideo is not null && !_vm.Cut.IsLoadingVideo, 25000, "进入粗剪页");
+        if (!entered) return;
+        Check(_vm.Cut.CurrentVideo!.FileName == Path.GetFileName(firstFile),
+            "粗剪页加载第一个视频：" + _vm.Cut.CurrentVideo!.FileName);
+        await ShotAsync("uiv131_01_cut_delete_button");
+
+        // 3) 确认弹窗内勾选「本次软件运行期间不再弹出」后取消（不删文件）
+        await FireAsync(() => _vm.Cut.DeleteVideoCommand.Execute(null));
+        var confirm1 = await WaitForWindowAsync<MessageWindow>(5000);
+        Check(confirm1 is not null, "点击「删除视频」弹出确认提醒");
+        if (confirm1 is null) return;
+        var cb1 = CollectCheckBoxes(confirm1).FirstOrDefault(c => (c.Content?.ToString() ?? "").Contains("本次软件运行期间不再弹出"));
+        Check(cb1 is not null, "确认弹窗包含「本次软件运行期间不再弹出确认提醒」勾选框");
+        await ShotAsync(confirm1, "uiv131_02_confirm_checkbox");
+        if (cb1 is not null) cb1.IsChecked = true;
+        confirm1.SimulateCancel();
+        await WaitUntilAsync(() => !confirm1.IsVisible, 3000, "取消删除确认窗");
+        Check(File.Exists(firstFile), "取消后原视频文件仍存在");
+
+        // 4) 会话级免弹生效：再次删除视频，不再弹窗，直接进入回收站并切换到下一个视频
+        await FireAsync(() => _vm.Cut.DeleteVideoCommand.Execute(null));
+        bool firstRecycled = await WaitUntilAsync(() => !File.Exists(firstFile), 8000, "第一个视频移入回收站");
+        Check(firstRecycled, "删除视频后原始文件已从原位置移除（会话免弹，无二次弹窗）");
+        Check(!Application.Current.Windows.OfType<MessageWindow>().Any(w => w.IsVisible), "本次运行期间不再弹出确认提醒生效");
+        long rbAfter1 = RecycleBinItemCount(driveRoot);
+        Check(rbAfter1 > rbBefore, $"文件确实进入 Windows 回收站（{rbBefore} → {rbAfter1}）");
+        bool switched = await WaitUntilAsync(() => _vm.Cut.CurrentVideo is not null &&
+            _vm.Cut.CurrentVideo.FileName == Path.GetFileName(secondFile), 10000, "自动切换到第二个视频");
+        Check(switched, "删除后自动加载下一个视频：" + (_vm.Cut.CurrentVideo?.FileName ?? "无"));
+        await ShotAsync("uiv131_03_after_delete");
+
+        // 5) 设置抽屉中打开「跳过二次确认弹窗」并保存
+        await FireAsync(() => _vm.OpenSettingsDrawerCommand.Execute(null));
+        await WaitUntilAsync(() => _vm.DrawerMode == AppDrawerMode.Settings, 4000, "打开设置抽屉");
+        var settingCb = CollectCheckBoxes(_window.DrawerPanel).FirstOrDefault(c => (c.Content?.ToString() ?? "").Contains("跳过二次确认弹窗"));
+        Check(settingCb is not null, "设置抽屉包含「跳过二次确认弹窗」选项");
+        if (settingCb is null) return;
+        settingCb.IsChecked = true;
+        await ShotAsync("uiv131_04_setting_toggle");
+        await FireAsync(() => _vm.SettingsDrawerViewModel!.SaveCommand.Execute(null));
+        await WaitUntilAsync(() => !_vm.IsDrawerOpen && _vm.Settings.SkipConfirmDialogs, 4000, "保存并应用免弹设置");
+        Check(_vm.Settings.SkipConfirmDialogs, "设置中「跳过二次确认弹窗」已持久化到当前设置");
+
+        // 6) 设置生效：删除第二个视频不再弹窗，文件进回收站，切到第三个视频
+        await FireAsync(() => _vm.Cut.DeleteVideoCommand.Execute(null));
+        bool secondRecycled = await WaitUntilAsync(() => !File.Exists(secondFile), 15000, "第二个视频移入回收站");
+        Check(secondRecycled, "设置免弹后删除视频直接移入回收站");
+        Check(!Application.Current.Windows.OfType<MessageWindow>().Any(w => w.IsVisible), "设置免弹后无确认弹窗");
+        long rbAfter2 = RecycleBinItemCount(driveRoot);
+        Check(rbAfter2 > rbAfter1, $"第二个视频同样进入回收站（{rbAfter1} → {rbAfter2}）");
+        bool onThird = await WaitUntilAsync(() => _vm.Cut.CurrentVideo is not null &&
+            _vm.Cut.CurrentVideo.FileName == Path.GetFileName(thirdFile) && !_vm.Cut.IsLoadingVideo && _vm.Cut.DurationMs > 0,
+            25000, "切换到第三个视频并完成分析");
+        if (!onThird) return;
+        await Task.Delay(300);
+
+        // 7) 删除最后一个视频后队列清空，自动返回首页
+        await FireAsync(() => _vm.Cut.DeleteVideoCommand.Execute(null));
+        bool thirdRecycled = await WaitUntilAsync(() => !File.Exists(thirdFile) && !_vm.IsCutPage, 20000, "删除最后一个视频并返回首页");
+        Check(thirdRecycled, "删除最后一个视频后原文件移入回收站且自动返回首页");
+        Check(!Application.Current.Windows.OfType<MessageWindow>().Any(w => w.IsVisible), "全程无多余确认弹窗");
+        long rbAfter3 = RecycleBinItemCount(driveRoot);
+        Check(rbAfter3 > rbAfter2, $"第三个视频同样进入回收站（{rbAfter2} → {rbAfter3}）");
     }
 }

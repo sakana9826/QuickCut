@@ -24,8 +24,7 @@ public partial class NewTaskDialog : Window
         {
             if (e.Key == Key.Escape)
             {
-                if (vm.IsStep2 && !vm.IsBusy) vm.BackCommand.Execute(null);
-                else vm.CancelCommand.Execute(null);
+                if (!vm.IsBusy) vm.CancelCommand.Execute(null);
                 e.Handled = true;
             }
         };

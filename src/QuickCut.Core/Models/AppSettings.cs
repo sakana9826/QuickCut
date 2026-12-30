@@ -32,6 +32,8 @@ public sealed class AppSettings
     // ---- 界面 ----
     /// <summary>左侧边栏是否收起（记住上次状态）。</summary>
     public bool SidebarCollapsed { get; set; }
+    /// <summary>跳过所有二次确认弹窗，直接执行对应操作（可在弹窗内单独开启「本次运行期间不再弹出」）。</summary>
+    public bool SkipConfirmDialogs { get; set; }
 
     public AppSettings Clone() => new()
     {
@@ -52,7 +54,8 @@ public sealed class AppSettings
         CookieFile = CookieFile,
         ProxyUrl = ProxyUrl,
         AudioFormat = AudioFormat,
-        SidebarCollapsed = SidebarCollapsed
+        SidebarCollapsed = SidebarCollapsed,
+        SkipConfirmDialogs = SkipConfirmDialogs
     };
 }
 

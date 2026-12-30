@@ -21,7 +21,8 @@ public sealed class MessageWindow : Window
 
     private static Style? Style_(string key) => Application.Current?.TryFindResource(key) as Style;
 
-    public MessageWindow(string title, string message, string okText, string? cancelText, bool danger)
+    public MessageWindow(string title, string message, string okText, string? cancelText, bool danger,
+        Action<bool>? onSuppressSessionChanged = null)
     {
         Title = title;
         Width = 560;
@@ -44,6 +45,7 @@ public sealed class MessageWindow : Window
         };
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.Child = grid;
@@ -86,6 +88,22 @@ public sealed class MessageWindow : Window
         Grid.SetRow(body, 1);
         grid.Children.Add(body);
 
+        // 会话级免弹勾选框（仅确认弹窗显示，提示框不显示）
+        if (!string.IsNullOrEmpty(cancelText) && onSuppressSessionChanged is not null)
+        {
+            var suppress = new CheckBox
+            {
+                Content = "本次软件运行期间不再弹出确认提醒",
+                Foreground = Res("TextSecondaryBrush", "#A8A8BE"),
+                FontSize = 12,
+                Margin = new Thickness(22, 0, 22, 2)
+            };
+            suppress.Checked += (_, _) => onSuppressSessionChanged(true);
+            suppress.Unchecked += (_, _) => onSuppressSessionChanged(false);
+            Grid.SetRow(suppress, 2);
+            grid.Children.Add(suppress);
+        }
+
         // 按钮
         var footer = new StackPanel
         {
@@ -119,7 +137,7 @@ public sealed class MessageWindow : Window
         ok.Click += (_, _) => { DialogResult = true; Close(); };
         _okButton = ok;
         footer.Children.Add(ok);
-        Grid.SetRow(footer, 2);
+        Grid.SetRow(footer, 3);
         grid.Children.Add(footer);
 
         Content = root;

@@ -126,6 +126,7 @@ public sealed class CutViewModel : ObservableObject
         CloseExportResultCommand = new RelayCommand(() => ShowExportResult = false);
         ExportResultNextCommand = new AsyncRelayCommand(GoNextFromResultAsync, () => !IsExporting, OnCommandError);
         AbandonVideoCommand = new AsyncRelayCommand(AbandonVideoAsync, () => _current is not null && !IsLoadingVideo, OnCommandError);
+        DeleteVideoCommand = new AsyncRelayCommand(DeleteVideoAsync, () => _current is not null && !IsLoadingVideo, OnCommandError);
     }
 
     /// <summary>当前粗剪会话所属的本地文件夹任务 ID（旧版单一本地项目 / 在线会话为 null）。</summary>
@@ -619,6 +620,7 @@ public sealed class CutViewModel : ObservableObject
     public RelayCommand CloseExportResultCommand { get; }
     public AsyncRelayCommand ExportResultNextCommand { get; }
     public AsyncRelayCommand AbandonVideoCommand { get; }
+    public AsyncRelayCommand DeleteVideoCommand { get; }
 
     // ===== 生命周期 =====
     public async Task LoadAsync(ProjectState project, IReadOnlyList<VideoItem> videos, AppSettings settings)
@@ -1846,6 +1848,154 @@ public sealed class CutViewModel : ObservableObject
         await RefreshTaskStatsAsync();
 
         string doneText = $"已放弃「{video.FileName}」" + (exportedNow.Count > 0 ? $"（保留 {exportedNow.Count} 个已导出片段）" : "");
+        Log.Information("[Cut] {Text}", doneText);
+        ShowToastNow(doneText, false);
+        SetStatus(doneText + " · 正在切换到下一个视频…", StatusTone.Info);
+        await AdvanceAfterAbandonAsync();
+    }
+
+    /// <summary>
+    /// 删除当前视频：二次确认后把原始视频文件移入 Windows 回收站（可还原，不永久删除）；
+    /// 清理未导出片段记录、停止播放并移除视频记录；已成功导出的片段与磁盘文件保留。
+    /// 完成后自动加载下一个视频，没有下一个则返回首页。
+    /// </summary>
+    private async Task DeleteVideoAsync()
+    {
+        if (_current is null || IsLoadingVideo) return;
+        var video = _current;
+        if (IsExporting) _autoAdvanceTimer.Stop();
+
+        var exportedBefore = _clips.Count(c => c.ExportStatus == ClipExportStatus.Exported);
+        string sourceHint = video.IsOnline ? "（在线任务的下载缓存文件）" : "";
+        string message = $"确定删除当前视频「{video.FileName}」吗？{sourceHint}\n\n" +
+                         "原始视频文件会移入 Windows 回收站（不是永久删除，可从回收站还原）。" +
+                         "未导出的片段记录将一并清理。";
+        if (exportedBefore > 0)
+            message += $"\n\n该视频已有 {exportedBefore} 个片段成功导出：这些已导出的片段记录与磁盘文件会完整保留。";
+        if (IsExporting)
+            message += "\n\n当前正在导出：确认后会先安全取消正在进行的导出（已完成的片段不受影响）。";
+        if (!_dialogs.Confirm("删除视频？", message, "移入回收站", "取消", danger: true)) return;
+
+        // 1) 正在导出：先安全取消并等待当前任务收尾
+        if (IsExporting)
+        {
+            try { _exportCts?.Cancel(); } catch { /* 忽略 */ }
+            if (ActiveExportTaskInternal is not null)
+            {
+                try { await Task.WhenAny(ActiveExportTaskInternal, Task.Delay(8000)); } catch { /* 忽略 */ }
+            }
+            for (int i = 0; i < 60 && IsExporting; i++) await Task.Delay(100);
+            if (IsExporting)
+            {
+                SetStatus("导出尚未安全停止，请稍候再试一次删除视频。", StatusTone.Warning);
+                return;
+            }
+        }
+        if (_playback.IsPlaying) _playback.Pause();
+        await _playback.StopAsync();
+        _autoAdvanceTimer.Stop();
+        _toastTimer.Stop();
+        ShowExportResult = false;
+        ExportFailures.Clear();
+        HasExportFailures = false;
+
+        // 2) 原文件移入回收站；失败时保留数据库记录，避免状态不一致
+        string filePath = video.FilePath;
+        bool recycled = false;
+        try
+        {
+            if (File.Exists(filePath))
+            {
+                Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
+                    filePath,
+                    Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                    Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                recycled = !File.Exists(filePath);
+            }
+            else
+            {
+                recycled = true; // 文件已不在，仅清理记录
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "删除视频：移入回收站失败 {File}", filePath);
+            SetStatus("删除失败：无法将文件移入回收站（请确认文件未被其它程序占用）。", StatusTone.Error);
+            return;
+        }
+        if (!recycled)
+        {
+            SetStatus("删除失败：文件仍存在，未清理任务记录。", StatusTone.Error);
+            return;
+        }
+
+        // 3) 以数据库为准：删除未导出片段记录，保留已导出片段
+        List<ClipItem> exportedNow;
+        try
+        {
+            var clips = await _repo.GetClipsAsync(video.Id);
+            foreach (var clip in clips.Where(c => c.ExportStatus != ClipExportStatus.Exported))
+            {
+                await _repo.DeleteClipAsync(clip.Id);
+                if (!string.IsNullOrEmpty(clip.ThumbnailPath))
+                {
+                    try { if (File.Exists(clip.ThumbnailPath)) File.Delete(clip.ThumbnailPath); } catch { /* 忽略 */ }
+                }
+            }
+            exportedNow = clips.Where(c => c.ExportStatus == ClipExportStatus.Exported).ToList();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "删除视频：清理未导出片段失败");
+            SetStatus("删除失败：" + ex.Message, StatusTone.Error);
+            return;
+        }
+
+        // 4) 视频记录：有已导出片段则保留记录并标记完成；否则删除视频记录
+        try
+        {
+            if (exportedNow.Count > 0)
+            {
+                video.Status = VideoStatus.Completed;
+                video.InPointMs = null;
+                video.OutPointMs = null;
+                video.ErrorMessage = null;
+                video.UpdatedAt = DateTimeOffset.Now;
+                await _repo.UpdateVideoAsync(video);
+            }
+            else
+            {
+                await _repo.DeleteVideosAsync(new[] { video.Id });
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "删除视频：更新视频记录失败");
+            SetStatus("删除失败：" + ex.Message, StatusTone.Error);
+            return;
+        }
+
+        // 5) 在线视频：释放缓存引用
+        if (video.IsOnline && !string.IsNullOrWhiteSpace(video.OnlineTaskId))
+            await _owner.ReleaseOnlineTaskAsync(video.OnlineTaskId!);
+
+        // 6) 从当前会话列表移除
+        _current = null;
+        _currentRow = null;
+        _clips = new List<ClipItem>();
+        Clips.Clear();
+        WaveformImage = null;
+        _videos.RemoveAll(v => v.Id == video.Id);
+        RebuildVideoRows();
+        ApplyMarks(null, null);
+        DurationMs = 0;
+        SetCurrentTime(0);
+        IsPlaying = false;
+        RaiseCurrentVideoProps();
+        RaiseClipProps();
+        await RefreshTaskStatsAsync();
+
+        string doneText = $"已将「{video.FileName}」移入回收站" + (exportedNow.Count > 0 ? $"（保留 {exportedNow.Count} 个已导出片段）" : "");
         Log.Information("[Cut] {Text}", doneText);
         ShowToastNow(doneText, false);
         SetStatus(doneText + " · 正在切换到下一个视频…", StatusTone.Info);

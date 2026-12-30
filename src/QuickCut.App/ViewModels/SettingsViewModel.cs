@@ -56,6 +56,7 @@ public sealed class SettingsViewModel : ObservableObject
     public string OutputDirectory { get; set; } = "";
     public bool Recursive { get; set; }
     public bool AutoSave { get; set; }
+    public bool SkipConfirmDialogs { get; set; }
     public int SelectedPresetIndex { get; set; }
     public int SelectedSpeedIndex { get; set; }
     public int SelectedThemeIndex { get; set; }
@@ -127,6 +128,7 @@ public sealed class SettingsViewModel : ObservableObject
         OutputDirectory = current.DefaultOutputDirectory;
         Recursive = current.RecursiveScan;
         AutoSave = current.AutoSave;
+        SkipConfirmDialogs = current.SkipConfirmDialogs;
         FfmpegPath = current.FfmpegPath;
         FfprobePath = current.FfprobePath;
         OnlineOutputDirectory = current.OnlineOutputDirectory;
@@ -294,6 +296,7 @@ public sealed class SettingsViewModel : ObservableObject
         s.DefaultOutputDirectory = (OutputDirectory ?? "").Trim();
         s.RecursiveScan = Recursive;
         s.AutoSave = AutoSave;
+        s.SkipConfirmDialogs = SkipConfirmDialogs;
         s.FfmpegPath = (FfmpegPath ?? "").Trim().Trim('"');
         s.FfprobePath = (FfprobePath ?? "").Trim().Trim('"');
         s.DefaultTagPresetId = SelectedPresetIndex > 0 && SelectedPresetIndex < PresetOptions.Count ? PresetOptions[SelectedPresetIndex].PresetId : null;

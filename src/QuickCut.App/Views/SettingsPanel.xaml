@@ -51,6 +51,8 @@
                             <CheckBox Content="默认递归扫描子文件夹（首页可临时修改）" IsChecked="{Binding Recursive, Mode=TwoWay}" Margin="0,0,0,12" />
                             <CheckBox Content="自动保存（播放位置、入出点、片段与导出状态）" IsChecked="{Binding AutoSave, Mode=TwoWay}" Margin="0,0,0,12"
                                       ToolTip="开启后播放过程中每 2 秒自动记录播放位置；关闭后仅在暂停、定位、标记等显式操作时保存" />
+                            <CheckBox Content="跳过二次确认弹窗（放弃 / 删除等操作直接执行）" IsChecked="{Binding SkipConfirmDialogs, Mode=TwoWay}" Margin="0,0,0,12"
+                                      ToolTip="开启后不再弹出「放弃当前视频？」「删除片段？」等确认提醒；也可在任意确认弹窗中勾选「本次软件运行期间不再弹出」临时关闭。删除视频始终移入回收站，可从回收站还原" />
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="96" />
