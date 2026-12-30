@@ -275,7 +275,15 @@ public sealed class SettingsViewModel : ObservableObject
         CookieMessage = message;
     }
 
-    /// <summary>一键从浏览器读取 Cookie：自动尝试本机已安装的浏览器，选中第一个能读到 Cookie 的浏览器。</summary>
+    private string SelectedBrowserId => SelectedCookieBrowserIndex >= 0 && SelectedCookieBrowserIndex < CookieBrowserOptions.Count
+        ? CookieBrowserOptions[SelectedCookieBrowserIndex].Id
+        : "";
+
+    /// <summary>
+    /// 从浏览器读取 Cookie：
+    /// 已明确选择浏览器时只读取该浏览器，失败直接提示原因，绝不改用其它浏览器；
+    /// 未选择浏览器时自动探测本机已安装的浏览器，仅在确实读到 Cookie 时自动选中它。
+    /// </summary>
     private async Task FetchCookieAsync()
     {
         if (IsFetchingCookie) return;
@@ -284,6 +292,30 @@ public sealed class SettingsViewModel : ObservableObject
         try
         {
             var overridePath = string.IsNullOrWhiteSpace(YtDlpPath) ? null : YtDlpPath;
+            var selectedId = SelectedBrowserId;
+            if (selectedId.Length > 0)
+            {
+                var title = TitleOf(selectedId);
+                var result = await _ytdlp.ReadBrowserCookiesAsync(selectedId, overridePath);
+                if (result.ToolMissing)
+                {
+                    SetCookieMessage(result.Message + "。", false);
+                    return;
+                }
+                if (result.Success && result.CookieCount > 0)
+                {
+                    SetCookieMessage($"已从 {title} 获取 {result.CookieCount} 条 Cookie，保存后生效。", true);
+                    return;
+                }
+                if (result.Success)
+                {
+                    SetCookieMessage($"已连接 {title}，但未读取到 Cookie；请先在 {title} 登录对应网站后重试。", false);
+                    return;
+                }
+                SetCookieMessage($"无法从 {title} 读取 Cookie：{result.Message}", false);
+                return;
+            }
+
             var candidates = BuildBrowserCandidates();
             if (candidates.Count == 0)
             {
@@ -291,8 +323,8 @@ public sealed class SettingsViewModel : ObservableObject
                 return;
             }
 
-            YtDlpCookieResult? readable = null;
-            string lastError = "";
+            var notes = new List<string>();
+            string readableEmpty = "";
             foreach (var (id, title) in candidates)
             {
                 var result = await _ytdlp.ReadBrowserCookiesAsync(id, overridePath);
@@ -309,22 +341,21 @@ public sealed class SettingsViewModel : ObservableObject
                 }
                 if (result.Success)
                 {
-                    readable ??= result;
+                    if (readableEmpty.Length == 0) readableEmpty = title;
                 }
                 else if (!string.IsNullOrWhiteSpace(result.Message))
                 {
-                    lastError = $"{title}：{result.Message}";
+                    notes.Add($"{title}：{result.Message}");
                 }
             }
 
-            if (readable is not null)
+            if (readableEmpty.Length > 0)
             {
-                SelectBrowser(readable.Browser);
-                SetCookieMessage($"已连接 {TitleOf(readable.Browser)}，但未读取到 Cookie；请先在浏览器登录对应网站后重试。", false);
+                SetCookieMessage($"已连接 {readableEmpty}，但未读取到 Cookie；请先在浏览器登录对应网站后重试。", false);
                 return;
             }
 
-            SetCookieMessage("未能读取浏览器 Cookie。" + (lastError.Length > 0 ? lastError : "请先关闭浏览器后重试，或手动选择 Cookie 文件。"), false);
+            SetCookieMessage("未能读取浏览器 Cookie。" + (notes.Count > 0 ? string.Join("；", notes) : "请先关闭浏览器后重试，或手动选择 Cookie 文件。"), false);
         }
         catch (Exception ex)
         {
@@ -343,24 +374,6 @@ public sealed class SettingsViewModel : ObservableObject
         {
             if (id.Length == 0) continue;
             if (HasBrowserProfile(id)) installed.Add((id, title));
-        }
-
-        // 当前选中的浏览器优先尝试
-        var selectedId = SelectedCookieBrowserIndex >= 0 && SelectedCookieBrowserIndex < CookieBrowserOptions.Count
-            ? CookieBrowserOptions[SelectedCookieBrowserIndex].Id
-            : "";
-        if (selectedId.Length > 0)
-        {
-            var existing = installed.FirstOrDefault(b => b.Id == selectedId);
-            if (existing.Id == selectedId)
-            {
-                installed.Remove(existing);
-                installed.Insert(0, existing);
-            }
-            else
-            {
-                installed.Insert(0, (selectedId, TitleOf(selectedId)));
-            }
         }
         return installed;
     }

@@ -1780,6 +1780,15 @@ public sealed class AutomationRunner
                 60000, "从浏览器获取 Cookie 完成", reportTimeout: false);
             Check(done, "点击「从浏览器获取 Cookie」后返回结果：" + svm.CookieMessage);
             Check(svm.HasCookieMessage && svm.CookieMessage.Length > 0, "Cookie 获取结果已显示在设置中");
+
+            // 明确选择 Google Chrome 时只读取 Chrome，失败也不能改用其它浏览器
+            svm.SelectedCookieBrowserIndex = 2; // Google Chrome
+            await FireAsync(() => fetchBtn.Command?.Execute(null));
+            bool done2 = await WaitUntilAsync(() => svm.HasCookieMessage && !svm.IsFetchingCookie && !svm.CookieMessage.StartsWith("正在"),
+                60000, "从所选浏览器（Google Chrome）获取 Cookie 完成", reportTimeout: false);
+            Check(done2, "选择 Google Chrome 后获取结果：" + svm.CookieMessage);
+            Check(svm.SelectedCookieBrowserIndex == 2, "明确选择的浏览器不会被自动改成其它浏览器（仍为 Google Chrome）");
+            Check(svm.CookieMessage.Contains("Google Chrome"), "获取结果只针对所选的 Google Chrome");
             var sv = FindVisualChild<ScrollViewer>(_window.DrawerPanel);
             if (sv is not null) { sv.ScrollToEnd(); await Task.Delay(350); }
             await ShotAsync("uiv133_01_cookie_fetch");

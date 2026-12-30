@@ -190,7 +190,7 @@
                                           SelectedIndex="{Binding SelectedCookieBrowserIndex, Mode=TwoWay}" DisplayMemberPath="Label" />
                                 <Button Grid.Column="2" Content="从浏览器获取 Cookie" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
                                         Command="{Binding FetchCookieCommand}"
-                                        ToolTip="自动读取本机已登录浏览器的 Cookie" />
+                                        ToolTip="读取所选浏览器的 Cookie；未选择浏览器时自动探测本机浏览器" />
                             </Grid>
                             <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
