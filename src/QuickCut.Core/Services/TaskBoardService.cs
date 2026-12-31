@@ -72,6 +72,9 @@ public sealed class TaskBoardService
         return items;
     }
 
+    /// <summary>任务封面抽帧时间：优先取视频中段（不超过 1.5 秒），时长未知时取 1 秒。</summary>
+    private static long CoverTimeFor(long durationMs) => durationMs > 400 ? Math.Min(1500, durationMs / 2) : 1000;
+
     private static TaskBoardItem BuildLocalItem(ProjectTask task, IReadOnlyList<VideoItem> videos, Dictionary<string, List<ClipItem>> clipsByVideo, bool legacy)
     {
         var clips = videos.SelectMany(v => clipsByVideo.TryGetValue(v.Id, out var list) ? list : new List<ClipItem>()).ToList();
@@ -102,6 +105,7 @@ public sealed class TaskBoardService
         var current = videos.FirstOrDefault(v => v.Id == task.CurrentItemId)
                       ?? videos.FirstOrDefault(v => v.Status == VideoStatus.InProgress)
                       ?? videos.FirstOrDefault(v => v.Status == VideoStatus.Pending);
+        var coverVideo = current is { IsAudioOnly: false } ? current : videos.FirstOrDefault(v => !v.IsAudioOnly);
 
         return new TaskBoardItem
         {
@@ -111,6 +115,9 @@ public sealed class TaskBoardService
             Title = string.IsNullOrWhiteSpace(task.Name) ? "本地视频任务" : task.Name,
             Subtitle = task.Source,
             MediaMode = task.MediaType,
+            CoverSourcePath = coverVideo?.FilePath,
+            CoverKey = "cover_" + task.Id,
+            CoverTimeMs = CoverTimeFor(coverVideo?.DurationMs ?? 0),
             Status = status,
             ProgressPercent = total > 0 ? Math.Round(done * 100.0 / total, 1) : 0,
             ProgressText = total > 0 ? $"{done} / {total} 个视频已完成" : "还没有视频",
@@ -146,6 +153,7 @@ public sealed class TaskBoardService
         var current = videos.FirstOrDefault(v => v.Id == project.CurrentVideoId)
                       ?? videos.FirstOrDefault(v => v.Status == VideoStatus.InProgress)
                       ?? videos.FirstOrDefault();
+        var coverVideo = current is { IsAudioOnly: false } ? current : videos.FirstOrDefault(v => !v.IsAudioOnly);
 
         var folder = project.InputDirectory;
         var name = string.IsNullOrWhiteSpace(folder) ? "本地视频项目" : (Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) is { Length: > 0 } n ? n : folder);
@@ -158,6 +166,9 @@ public sealed class TaskBoardService
             Title = name,
             Subtitle = folder,
             MediaMode = MediaMode.Video,
+            CoverSourcePath = coverVideo?.FilePath,
+            CoverKey = "cover_legacy_local",
+            CoverTimeMs = CoverTimeFor(coverVideo?.DurationMs ?? 0),
             Status = status,
             ProgressPercent = total > 0 ? Math.Round(done * 100.0 / total, 1) : 0,
             ProgressText = total > 0 ? $"{done} / {total} 个视频已完成" : "还没有视频",

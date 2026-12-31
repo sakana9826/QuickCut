@@ -27,7 +27,7 @@
                     <Border Width="24" Height="24" CornerRadius="7" Background="{DynamicResource AccentBrush}">
                         <TextBlock Text="&#xE8C6;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
-                    <TextBlock Text="确认片段" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="10,0,0,0" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding WindowTitle}" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="10,0,0,0" VerticalAlignment="Center" />
                     <Border Style="{StaticResource PillBorderStyle}" Padding="8,2" Margin="10,0,0,0" Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}">
                         <TextBlock Text="{Binding ClipNumberText}" FontFamily="Consolas" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentHoverBrush}" />
                     </Border>
@@ -170,9 +170,12 @@
                         <StackPanel Grid.Row="4">
                             <Grid>
                                 <TextBlock Text="标签（可多选）" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center" />
-                                <ComboBox HorizontalAlignment="Right" Width="212" Height="34" ItemsSource="{Binding Presets}"
-                                          SelectedIndex="{Binding SelectedPresetIndex, Mode=TwoWay}" ToolTip="套用已保存的标签预设"
-                                          DisplayMemberPath="Name" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <TextBlock Text="预设" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <ComboBox Width="152" Height="32" ItemsSource="{Binding Presets}"
+                                              SelectedIndex="{Binding SelectedPresetIndex, Mode=TwoWay}" ToolTip="套用已保存的标签预设"
+                                              DisplayMemberPath="Name" />
+                                </StackPanel>
                             </Grid>
                             <Grid Margin="0,9,0,0">
                                 <TextBox Height="36" Text="{Binding TagSearch, UpdateSourceTrigger=PropertyChanged}" ToolTip="输入关键字搜索标签" />
@@ -180,20 +183,37 @@
                                            VerticalAlignment="Center" IsHitTestVisible="False"
                                            Visibility="{Binding TagSearch, Converter={StaticResource NullToVisInvert}}" />
                             </Grid>
-                            <ScrollViewer Margin="0,10,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="230" MinHeight="90">
-                                <ItemsControl ItemsSource="{Binding VisibleTags}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <WrapPanel />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <ToggleButton Style="{StaticResource TagChipStyle}" Content="{Binding Name}"
-                                                          IsChecked="{Binding IsSelected, Mode=TwoWay}" ToolTip="{Binding NameHint}" />
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                            <ScrollViewer Margin="0,10,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="250" MinHeight="90">
+                                <StackPanel>
+                                    <ItemsControl ItemsSource="{Binding VisibleTags}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <ToggleButton Style="{StaticResource TagChipStyle}" Content="{Binding Name}"
+                                                              IsChecked="{Binding IsSelected, Mode=TwoWay}" ToolTip="{Binding NameHint}" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <!-- 直接在这里新建标签 -->
+                                    <Button x:Name="AddTagButton" Style="{StaticResource AddTagChipButtonStyle}" Content="＋ 新建标签"
+                                            Click="AddTagButton_Click" ToolTip="新建标签并立即选中（会保存到标签管理）" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8"
+                                                Visibility="{Binding IsAddingTag, Converter={StaticResource BoolToVis}}">
+                                        <TextBox x:Name="NewTagBox" Width="156" Height="34" Padding="10,0" VerticalContentAlignment="Center"
+                                                 MaxLength="24" Text="{Binding NewTagName, UpdateSourceTrigger=PropertyChanged}"
+                                                 IsVisibleChanged="NewTagBox_IsVisibleChanged" />
+                                        <Button Style="{StaticResource PrimaryButtonStyle}" Height="34" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
+                                                Content="添加" Command="{Binding ConfirmAddTagCommand}" />
+                                        <Button Style="{StaticResource GhostButtonStyle}" Height="34" Padding="10,0" FontSize="12.5" Margin="6,0,0,0"
+                                                Content="取消" Command="{Binding CancelAddTagCommand}" />
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding NewTagError}" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" Margin="0,-2,0,8"
+                                               Visibility="{Binding HasNewTagError, Converter={StaticResource BoolToVis}}" />
+                                </StackPanel>
                             </ScrollViewer>
                             <TextBlock Text="{Binding NoTagsHint}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
                                        Visibility="{Binding NoTagsHint, Converter={StaticResource NullToVis}}" />
@@ -210,14 +230,14 @@
             <Border Grid.Row="2" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
                 <Grid Margin="22,0,22,0">
                     <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
-                               Text="Enter 确认 · Esc 取消（保留标记）" />
+                               Text="{Binding FooterHint}" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button Style="{StaticResource SecondaryButtonStyle}" Height="40" MinWidth="96" Content="取消" IsCancel="True"
                                 Command="{Binding CancelCommand}" />
                         <Button Style="{StaticResource PrimaryButtonStyle}" Height="40" MinWidth="150" Margin="10,0,0,0" IsDefault="True"
                                 Command="{Binding ConfirmCommand}">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="确认添加片段" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding ConfirmText}" VerticalAlignment="Center" />
                                 <TextBlock Text="Enter" FontSize="11" Opacity="0.8" Margin="8,1,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>

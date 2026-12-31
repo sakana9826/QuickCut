@@ -35,12 +35,38 @@ public partial class ClipConfirmWindow : Window
         };
         PreviewKeyDown += (_, e) =>
         {
+            if (_vm.IsAddingTag)
+            {
+                if (e.Key == Key.Escape) { _vm.CancelAddTagCommand.Execute(null); e.Handled = true; }
+                else if (e.Key == Key.Return) { _vm.ConfirmAddTagCommand.Execute(null); e.Handled = true; }
+                return;
+            }
             if (e.Key == Key.Escape)
             {
-                vm.CancelCommand.Execute(null);
+                _vm.CancelCommand.Execute(null);
                 e.Handled = true;
             }
         };
+    }
+
+    private void AddTagButton_Click(object sender, RoutedEventArgs e)
+    {
+        _vm.StartAddTagCommand.Execute(null);
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            try { NewTagBox.Focus(); Keyboard.Focus(NewTagBox); } catch { /* 忽略 */ }
+        }), System.Windows.Threading.DispatcherPriority.Input);
+    }
+
+    private void NewTagBox_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (NewTagBox.Visibility == Visibility.Visible)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                try { NewTagBox.Focus(); NewTagBox.SelectAll(); } catch { /* 忽略 */ }
+            }), System.Windows.Threading.DispatcherPriority.Input);
+        }
     }
 
     private void OnCloseRequested(bool confirmed)

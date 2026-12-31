@@ -13,7 +13,10 @@ public sealed class PresetOption
     public override string ToString() => Name;
 }
 
-/// <summary>Enter 确认片段的模态窗口：预览范围、自动文件名、标签多选/搜索/预设、重叠提示。</summary>
+/// <summary>
+/// 片段编辑窗口（点击待导出片段卡片打开）：预览范围、自动文件名、标签多选/搜索/预设，并可直接新建标签。
+/// 也保留创建模式构造函数用于兼容旧流程。
+/// </summary>
 public sealed class ClipConfirmViewModel : ObservableObject
 {
     private readonly VideoItem _video;
@@ -21,16 +24,26 @@ public sealed class ClipConfirmViewModel : ObservableObject
     private readonly long _outMs;
     private readonly int _number;
     private readonly AppSettings _settings;
+    private readonly Func<string, Task<TagDefinition?>>? _createTagAsync;
     private readonly List<TagChipViewModel> _allChips = new();
-    private readonly List<string> _lastSelectedIds;
     private readonly List<PresetOption> _presets = new();
     private string _tagSearch = "";
     private int _selectedPresetIndex;
     private bool _rememberSelection = true;
     private bool _suppressPresetApply;
+    private bool _isAddingTag;
+    private string _newTagName = "";
+    private string _newTagError = "";
 
     public ObservableCollection<TagChipViewModel> VisibleTags { get; } = new();
     public ObservableCollection<PresetOption> Presets { get; } = new();
+
+    public string? ClipId { get; }
+    public bool IsEditMode { get; }
+    public string WindowTitle => IsEditMode ? "编辑片段" : "确认片段";
+    public string ConfirmText => IsEditMode ? "保存修改" : "确认添加片段";
+    public string FooterHint => IsEditMode ? "Enter 保存 · Esc 取消" : "Enter 确认 · Esc 取消（保留标记）";
+    public string FileNameLabel => "片段文件名（自动生成）";
 
     public string VideoTitle => _video.FileName;
     public string StartText => TimeFormatter.Format(_inMs);
@@ -51,9 +64,29 @@ public sealed class ClipConfirmViewModel : ObservableObject
 
     public RelayCommand ConfirmCommand { get; }
     public RelayCommand CancelCommand { get; }
+    public RelayCommand StartAddTagCommand { get; }
+    public AsyncRelayCommand ConfirmAddTagCommand { get; }
+    public RelayCommand CancelAddTagCommand { get; }
 
     public event Action<bool>? CloseRequested;
 
+    /// <summary>编辑已有片段：标签初始为片段当前标签，其他已有片段用于重叠提示。</summary>
+    public ClipConfirmViewModel(
+        VideoItem video,
+        ClipItem clip,
+        KeyframePlan plan,
+        IReadOnlyList<TagDefinition> allTags,
+        IReadOnlyList<TagPreset> presets,
+        AppSettings settings,
+        long durationMs,
+        IReadOnlyList<ClipItem>? otherClips = null,
+        Func<string, Task<TagDefinition?>>? createTagAsync = null)
+        : this(video, clip.StartMs, clip.EndMs, otherClips ?? Array.Empty<ClipItem>(), plan, allTags, presets, settings,
+            clip.Number, durationMs, createTagAsync, clip)
+    {
+    }
+
+    /// <summary>新建片段（保留兼容：当前 Enter 直接加入列表，不再弹窗）。</summary>
     public ClipConfirmViewModel(
         VideoItem video,
         long inMs,
@@ -64,19 +97,40 @@ public sealed class ClipConfirmViewModel : ObservableObject
         IReadOnlyList<TagPreset> presets,
         AppSettings settings,
         int clipNumber,
-        long durationMs)
+        long durationMs,
+        Func<string, Task<TagDefinition?>>? createTagAsync = null)
+        : this(video, inMs, outMs, existingClips, plan, allTags, presets, settings, clipNumber, durationMs, createTagAsync, null)
+    {
+    }
+
+    private ClipConfirmViewModel(
+        VideoItem video,
+        long inMs,
+        long outMs,
+        IReadOnlyList<ClipItem> existingClips,
+        KeyframePlan plan,
+        IReadOnlyList<TagDefinition> allTags,
+        IReadOnlyList<TagPreset> presets,
+        AppSettings settings,
+        int clipNumber,
+        long durationMs,
+        Func<string, Task<TagDefinition?>>? createTagAsync,
+        ClipItem? editingClip)
     {
         _video = video;
         _inMs = inMs;
         _outMs = outMs;
         _number = clipNumber;
         _settings = settings;
+        _createTagAsync = createTagAsync;
+        IsEditMode = editingClip is not null;
+        ClipId = editingClip?.Id;
 
         if (plan.Snapped)
         {
-            KeyframeNote = $"起止点未落在关键帧上：流复制（Stream Copy）会向外对齐到最近的关键帧，实际导出约 " +
+            KeyframeNote = $"起止点未落在关键帧上：流复制会向外对齐到最近的关键帧，实际导出约 " +
                            $"{TimeFormatter.Format(plan.ActualStartMs)} – {TimeFormatter.Format(plan.ActualEndMs)}" +
-                           $"（{TimeFormatter.FormatDurationText(plan.ActualDurationMs)}）。不会重新编码，也不会假装帧精确。";
+                           $"（{TimeFormatter.FormatDurationText(plan.ActualDurationMs)}）。不重新编码。";
         }
         else
         {
@@ -88,17 +142,24 @@ public sealed class ClipConfirmViewModel : ObservableObject
             .OrderBy(c => c.Number)
             .ToList();
         OverlapWarning = overlaps.Count > 0
-            ? "与已有片段 " + string.Join("、", overlaps.Select(c => $"#{c.Number:000}")) + " 重叠（允许创建，但导出内容会重复）。"
+            ? "与已有片段 " + string.Join("、", overlaps.Select(c => $"#{c.Number:000}")) + " 重叠（导出内容会重复）。"
             : "";
 
-        // 初始选中：优先“上次选择”，否则默认预设
+        // 初始选中：编辑模式 = 片段当前标签；新建模式 = 上次选择 / 默认预设
         var tagIds = new HashSet<string>(allTags.Select(t => t.Id));
-        _lastSelectedIds = settings.LastSelectedTagIds.Where(tagIds.Contains).ToList();
-        var initial = new HashSet<string>(_lastSelectedIds);
-        if (initial.Count == 0 && !string.IsNullOrWhiteSpace(settings.DefaultTagPresetId))
+        HashSet<string> initial;
+        if (editingClip is not null)
         {
-            var def = presets.FirstOrDefault(p => p.Id == settings.DefaultTagPresetId);
-            if (def is not null) initial.UnionWith(def.TagIds.Where(tagIds.Contains));
+            initial = new HashSet<string>(editingClip.Tags.Select(t => t.Id).Where(tagIds.Contains));
+        }
+        else
+        {
+            initial = new HashSet<string>(settings.LastSelectedTagIds.Where(tagIds.Contains));
+            if (initial.Count == 0 && !string.IsNullOrWhiteSpace(settings.DefaultTagPresetId))
+            {
+                var def = presets.FirstOrDefault(p => p.Id == settings.DefaultTagPresetId);
+                if (def is not null) initial.UnionWith(def.TagIds.Where(tagIds.Contains));
+            }
         }
 
         foreach (var tag in allTags.OrderBy(t => t.SortOrder).ThenBy(t => t.Name))
@@ -106,13 +167,16 @@ public sealed class ClipConfirmViewModel : ObservableObject
             _allChips.Add(new TagChipViewModel(tag, initial.Contains(tag.Id), OnChipChanged));
         }
 
-        _presets.Add(new PresetOption { PresetId = null, Name = "手动选择（不套用预设）" });
+        _presets.Add(new PresetOption { PresetId = null, Name = "不使用预设" });
         foreach (var p in presets.OrderBy(p => p.SortOrder))
             _presets.Add(new PresetOption { PresetId = p.Id, Name = p.Name, TagIds = p.TagIds.ToList() });
         foreach (var p in _presets) Presets.Add(p);
 
         ConfirmCommand = new RelayCommand(() => CloseRequested?.Invoke(true));
         CancelCommand = new RelayCommand(() => CloseRequested?.Invoke(false));
+        StartAddTagCommand = new RelayCommand(StartAddTag);
+        ConfirmAddTagCommand = new AsyncRelayCommand(AddTagAsync);
+        CancelAddTagCommand = new RelayCommand(CancelAddTag);
 
         RefreshVisibleTags();
         _suppressPresetApply = true;
@@ -174,9 +238,82 @@ public sealed class ClipConfirmViewModel : ObservableObject
         set => SetProperty(ref _rememberSelection, value);
     }
 
+    // ===== 直接新建标签 =====
+    public bool IsAddingTag
+    {
+        get => _isAddingTag;
+        private set => SetProperty(ref _isAddingTag, value);
+    }
+
+    public string NewTagName
+    {
+        get => _newTagName;
+        set
+        {
+            if (!SetProperty(ref _newTagName, value ?? "")) return;
+            if (_newTagError.Length > 0) NewTagError = "";
+        }
+    }
+
+    public string NewTagError
+    {
+        get => _newTagError;
+        private set
+        {
+            if (!SetProperty(ref _newTagError, value)) return;
+            OnPropertyChanged(nameof(HasNewTagError));
+        }
+    }
+    public bool HasNewTagError => !string.IsNullOrEmpty(_newTagError);
+
     public string NoTagsHint => _allChips.Count == 0
-        ? "还没有标签：可先到「标签管理」里添加，或者直接确认（文件名只含视频名和编号）。"
+        ? "还没有标签：点击下方「＋ 新建标签」直接添加。"
         : "";
+
+    private void StartAddTag()
+    {
+        NewTagName = "";
+        NewTagError = "";
+        IsAddingTag = true;
+    }
+
+    private void CancelAddTag()
+    {
+        IsAddingTag = false;
+        NewTagName = "";
+        NewTagError = "";
+    }
+
+    private async Task AddTagAsync()
+    {
+        var name = NewTagName.Trim();
+        if (name.Length == 0) { NewTagError = "请输入标签名称"; return; }
+        if (name.Length > 24) { NewTagError = "标签名称最多 24 个字"; return; }
+
+        // 已存在同名标签：直接选中，不重复创建
+        var existing = _allChips.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            existing.IsSelected = true;
+            CancelAddTag();
+            return;
+        }
+        if (_createTagAsync is null) { NewTagError = "当前无法新建标签"; return; }
+        try
+        {
+            var tag = await _createTagAsync(name);
+            if (tag is null) { NewTagError = "新建标签失败"; return; }
+            var chip = new TagChipViewModel(tag, true, OnChipChanged);
+            _allChips.Add(chip);
+            RefreshVisibleTags();
+            OnSelectionChanged();
+            CancelAddTag();
+        }
+        catch (Exception ex)
+        {
+            NewTagError = "新建标签失败：" + ex.Message;
+        }
+    }
 
     private void OnChipChanged()
     {
@@ -198,5 +335,6 @@ public sealed class ClipConfirmViewModel : ObservableObject
             if (query.Length == 0 || chip.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
                 VisibleTags.Add(chip);
         }
+        OnPropertyChanged(nameof(NoTagsHint));
     }
 }

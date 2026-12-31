@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using System.Windows;
 using System.Windows.Input;
 using QuickCut.App.Infrastructure;
 using QuickCut.App.Services;
@@ -20,6 +22,8 @@ public sealed class HomeViewModel : ObservableObject
     private readonly IDialogService _dialogs;
     private readonly IQuickCutRepository _repo;
     private readonly TaskBoardService _board;
+    private readonly IThumbnailService _thumbnails;
+    private readonly ConcurrentDictionary<string, byte> _coverLoading = new(StringComparer.OrdinalIgnoreCase);
 
     private HomeScope _scope = HomeScope.All;
     private string _filter = "all";
@@ -38,12 +42,13 @@ public sealed class HomeViewModel : ObservableObject
     private string _ffmpegText = "正在检测 FFmpeg…";
     private bool _ffmpegOk;
 
-    public HomeViewModel(MainViewModel owner, IDialogService dialogs, IQuickCutRepository repo, TaskBoardService board)
+    public HomeViewModel(MainViewModel owner, IDialogService dialogs, IQuickCutRepository repo, TaskBoardService board, IThumbnailService thumbnails)
     {
         _owner = owner;
         _dialogs = dialogs;
         _repo = repo;
         _board = board;
+        _thumbnails = thumbnails;
 
         BrowseInputCommand = new RelayCommand(BrowseInput);
         BrowseOutputCommand = new RelayCommand(BrowseOutput);
@@ -352,5 +357,41 @@ public sealed class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(HasTasks));
         OnPropertyChanged(nameof(EmptyText));
+
+        // 本地任务没有现成封面：后台从当前视频抽一帧作为预览图（按任务 ID 缓存，只抽一次）
+        foreach (var card in list) EnsureCover(card);
+    }
+
+    private void EnsureCover(TaskCardViewModel card)
+    {
+        var item = card.Item;
+        if (card.HasCover || string.IsNullOrWhiteSpace(item.CoverSourcePath) || string.IsNullOrWhiteSpace(item.CoverKey)) return;
+        string key = item.CoverKey!;
+        if (!_coverLoading.TryAdd(key, 0)) return;
+        string source = item.CoverSourcePath!;
+        long timeMs = item.CoverTimeMs;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var path = await _thumbnails.GenerateThumbnailAsync(source, timeMs, key).ConfigureAwait(false);
+                if (string.IsNullOrEmpty(path)) return;
+                var dispatcher = Application.Current?.Dispatcher;
+                if (dispatcher is null) return;
+                await dispatcher.InvokeAsync(() =>
+                {
+                    var target = Tasks.FirstOrDefault(c => string.Equals(c.Item.CoverKey, key, StringComparison.OrdinalIgnoreCase));
+                    target?.SetCover(path);
+                });
+            }
+            catch
+            {
+                // 封面生成失败不影响任务列表（卡片继续显示类型图标）
+            }
+            finally
+            {
+                _coverLoading.TryRemove(key, out _);
+            }
+        });
     }
 }

@@ -119,6 +119,7 @@ public sealed class CutViewModel : ObservableObject
         DeleteClipCommand = new AsyncRelayCommand<ClipCardViewModel>(DeleteClipAsync, c => c is not null && !IsExporting, OnCommandError);
         RetryClipCommand = new AsyncRelayCommand<ClipCardViewModel>(RetryClipAsync, c => c is not null && !IsExporting, OnCommandError);
         SelectClipCommand = new RelayCommand<ClipCardViewModel>(SelectClip, c => c is not null);
+        EditClipCommand = new AsyncRelayCommand<ClipCardViewModel>(EditClipAsync, c => c is not null && !IsExporting && CanControl, OnCommandError);
         CompleteVideoCommand = new AsyncRelayCommand(CompleteVideoAsync, () => !IsExporting && !IsLoadingVideo, OnCommandError);
         CancelExportCommand = new RelayCommand(CancelExport, () => IsExporting && CanCancelExport);
         RetryAllFailedCommand = new AsyncRelayCommand(RetryRemainingAsync, () => !IsExporting, OnCommandError);
@@ -429,10 +430,10 @@ public sealed class CutViewModel : ObservableObject
         get
         {
             bool i = _inPointMs.HasValue, o = _outPointMs.HasValue;
-            if (i && o) return $"区间已就绪 · 按 Enter 确认片段（{_outPointMs!.Value - _inPointMs!.Value} 毫秒）";
+            if (i && o) return $"区间已就绪 · 按 Enter 加入列表（{_outPointMs!.Value - _inPointMs!.Value} 毫秒）";
             if (i) return "已设入点 · 播放到结束位置后按 O 设置出点";
             if (o) return "只有出点无效 · 请按 I 设置入点";
-            return "按 I 设入点，O 设出点，Enter 确认片段";
+            return "按 I 设入点，O 设出点，Enter 直接加入列表";
         }
     }
 
@@ -613,6 +614,7 @@ public sealed class CutViewModel : ObservableObject
     public AsyncRelayCommand<ClipCardViewModel> DeleteClipCommand { get; }
     public AsyncRelayCommand<ClipCardViewModel> RetryClipCommand { get; }
     public RelayCommand<ClipCardViewModel> SelectClipCommand { get; }
+    public AsyncRelayCommand<ClipCardViewModel> EditClipCommand { get; }
     public AsyncRelayCommand CompleteVideoCommand { get; }
     public RelayCommand CancelExportCommand { get; }
     public AsyncRelayCommand RetryAllFailedCommand { get; }
@@ -935,8 +937,8 @@ public sealed class CutViewModel : ObservableObject
             _autosaveAccum = 0;
             if (!_pollTimer.IsEnabled) _pollTimer.Start();
 
-            // 纯音频素材：用 FFmpeg 生成/读取缓存的波形图（不读整文件、不阻塞播放）
-            if (video.IsAudioOnly)
+            // 生成/读取缓存的音频波形：视频（有音轨）与纯音频都生成，铺在进度条轨道上；无音轨视频跳过
+            if (video.IsAudioOnly || !string.IsNullOrWhiteSpace(video.AudioCodec))
             {
                 string audioPath = video.FilePath;
                 _ = Task.Run(async () =>
@@ -956,9 +958,9 @@ public sealed class CutViewModel : ObservableObject
             }
 
             if (start > 500)
-                SetStatus($"已从上次位置 {TimeFormatter.Format(start)} 继续 · Space 播放/暂停 · I 入点 · O 出点 · Enter 确认片段", StatusTone.Info);
+                SetStatus($"已从上次位置 {TimeFormatter.Format(start)} 继续 · Space 播放/暂停 · I 入点 · O 出点 · Enter 加入列表", StatusTone.Info);
             else
-                SetStatus("Space 播放/暂停 · I 入点 · O 出点 · Enter 确认片段 · Esc 取消标记", StatusTone.Info);
+                SetStatus("Space 播放/暂停 · I 入点 · O 出点 · Enter 加入列表 · Esc 取消标记", StatusTone.Info);
         }
         finally
         {
@@ -1190,7 +1192,7 @@ public sealed class CutViewModel : ObservableObject
         PersistMarks();
         if (_playback.HasMedia && !IsPlaying) _playback.SeekTo(Math.Clamp(previewMs, 0, DurationMs));
         if (_inPointMs.HasValue && _outPointMs.HasValue)
-            SetStatus($"区间 {TimeFormatter.Format(_inPointMs.Value)} – {TimeFormatter.Format(_outPointMs.Value)}（{TimeFormatter.FormatDurationText(_outPointMs.Value - _inPointMs.Value)}）· 按 Enter 确认片段", StatusTone.Success);
+            SetStatus($"区间 {TimeFormatter.Format(_inPointMs.Value)} – {TimeFormatter.Format(_outPointMs.Value)}（{TimeFormatter.FormatDurationText(_outPointMs.Value - _inPointMs.Value)}）· 按 Enter 加入列表", StatusTone.Success);
         else if (_inPointMs.HasValue)
             SetStatus($"入点 {TimeFormatter.Format(_inPointMs.Value)} · 按 O 设置出点", StatusTone.Success);
     }
@@ -1217,7 +1219,7 @@ public sealed class CutViewModel : ObservableObject
         ApplyMarks(t, newOut);
         string msg = $"已设置入点 {TimeFormatter.Format(t)}";
         if (clearedOut) msg += "（原出点不晚于新入点，已一并清除）";
-        if (newOut.HasValue) msg += $" · 区间 {TimeFormatter.FormatDurationText(newOut.Value - t)} · 按 Enter 确认片段";
+        if (newOut.HasValue) msg += $" · 区间 {TimeFormatter.FormatDurationText(newOut.Value - t)} · 按 Enter 加入列表";
         else msg += " · 按 O 设置出点";
         SetStatus(msg, clearedOut ? StatusTone.Warning : StatusTone.Success);
         PersistMarks();
@@ -1239,7 +1241,7 @@ public sealed class CutViewModel : ObservableObject
             return;
         }
         ApplyMarks(inMs, t);
-        SetStatus($"已设置出点 {TimeFormatter.Format(t)} · 区间 {TimeFormatter.FormatDurationText(t - inMs)} · 按 Enter 确认片段", StatusTone.Success);
+        SetStatus($"已设置出点 {TimeFormatter.Format(t)} · 区间 {TimeFormatter.FormatDurationText(t - inMs)} · 按 Enter 加入列表", StatusTone.Success);
         PersistMarks();
     }
 
@@ -1272,7 +1274,7 @@ public sealed class CutViewModel : ObservableObject
         PersistMarks();
     }
 
-    // ===== 确认片段 =====
+    // ===== 片段：Enter 直接加入列表 / 点击卡片编辑 =====
     private async Task ConfirmClipAsync()
     {
         if (!EnsurePlayable() || IsExporting) return;
@@ -1288,12 +1290,11 @@ public sealed class CutViewModel : ObservableObject
         long outMs = _outPointMs!.Value;
         if (_playback.IsPlaying) _playback.Pause();
 
-        List<TagDefinition> tags;
-        List<TagPreset> presets;
+        // Enter 直接加入待导出列表：默认带上次选中的标签（或默认预设），不再弹出确认窗；点击右侧卡片再修改标签
+        List<TagDefinition> selectedTags;
         try
         {
-            tags = (await _repo.GetTagsAsync()).ToList();
-            presets = (await _repo.GetPresetsAsync()).ToList();
+            selectedTags = await ResolveDefaultTagsAsync();
         }
         catch (Exception ex)
         {
@@ -1306,18 +1307,7 @@ public sealed class CutViewModel : ObservableObject
             ? AudioClipPlanner.Plan(inMs, outMs, DurationMs)
             : KeyframeExportPlanner.Plan(inMs, outMs, _keyframes, DurationMs);
         int number = Math.Max(1, video.NextClipNumber);
-        var vm = new ClipConfirmViewModel(video, inMs, outMs, _clips.ToList(), plan, tags, presets, _settings, number, DurationMs);
-        Log.Debug("[Cut] 打开确认窗 #{Number}", number);
-        bool confirmed = _dialogs.ShowClipConfirm(vm);
-        Log.Debug("[Cut] 确认窗返回 {Confirmed}", confirmed);
-        if (!confirmed)
-        {
-            SetStatus("已取消确认，入点与出点保留。", StatusTone.Info);
-            return;
-        }
-
         var now = DateTimeOffset.Now;
-        var selectedTags = vm.SelectedTags.ToList();
         var clip = new ClipItem
         {
             Id = Guid.NewGuid().ToString("N"),
@@ -1327,7 +1317,7 @@ public sealed class CutViewModel : ObservableObject
             EndMs = outMs,
             ActualStartMs = plan.ActualStartMs,
             ActualEndMs = plan.ActualEndMs,
-            FileName = vm.FileName,
+            FileName = BuildFileNameFor(video, selectedTags, number),
             ExportStatus = ClipExportStatus.NotExported,
             CreatedAt = now,
             UpdatedAt = now,
@@ -1350,14 +1340,7 @@ public sealed class CutViewModel : ObservableObject
             SetStatus("保存片段失败：" + ex.Message, StatusTone.Error);
             return;
         }
-        Log.Debug("[Cut] 片段 #{Number} 已保存", number);
-
-        if (vm.RememberSelection)
-        {
-            _settings.LastSelectedTagIds = selectedTags.Select(t => t.Id).ToList();
-            try { await _settingsService.SaveAsync(_settings); }
-            catch (Exception ex) { Log.Warning(ex, "保存上次标签选择失败"); }
-        }
+        Log.Debug("[Cut] 片段 #{Number} 已直接加入待导出列表", number);
 
         _clips.Add(clip);
         var card = new ClipCardViewModel(clip);
@@ -1366,12 +1349,60 @@ public sealed class CutViewModel : ObservableObject
         ApplyMarks(null, null);
         _currentRow?.Refresh();
         RaiseCurrentVideoProps();
+        GenerateClipThumbnail(video, clip);
 
+        var overlaps = _clips.Where(c => c.Id != clip.Id && KeyframeExportPlanner.RangesOverlap(clip.StartMs, clip.EndMs, c.StartMs, c.EndMs)).OrderBy(c => c.Number).ToList();
+        string message = $"已加入待导出列表：{clip.Number:000} · {clip.FileName}（{TimeFormatter.FormatDurationText(clip.DurationMs)}）· 点击卡片可修改标签";
+        if (overlaps.Count > 0)
+            message += " · 注意：与 " + string.Join("、", overlaps.Select(c => $"#{c.Number:000}")) + " 重叠";
+        SetStatus(message, overlaps.Count > 0 ? StatusTone.Warning : StatusTone.Success);
+    }
+
+    private static string BuildFileNameFor(VideoItem video, IEnumerable<TagDefinition> tags, int number)
+        => FileNameService.BuildClipFileName(video.BaseName, tags.Where(t => t.IncludeInFileName).Select(t => t.Name), number, video.Extension);
+
+    /// <summary>Enter 直接加入时使用的标签：上次选择 → 默认预设 → 空。</summary>
+    private async Task<List<TagDefinition>> ResolveDefaultTagsAsync()
+    {
+        var all = (await _repo.GetTagsAsync()).ToList();
+        var byId = all.ToDictionary(t => t.Id, StringComparer.OrdinalIgnoreCase);
+        var selected = _settings.LastSelectedTagIds.Where(byId.ContainsKey).Select(id => byId[id]).ToList();
+        if (selected.Count == 0 && !string.IsNullOrWhiteSpace(_settings.DefaultTagPresetId))
+        {
+            var presets = await _repo.GetPresetsAsync();
+            var def = presets.FirstOrDefault(p => p.Id == _settings.DefaultTagPresetId);
+            if (def is not null) selected = def.TagIds.Where(byId.ContainsKey).Select(id => byId[id]).ToList();
+        }
+        return selected;
+    }
+
+    /// <summary>在片段编辑窗口里直接新建标签：写入数据库并返回新标签（同名标签直接复用）。</summary>
+    private async Task<TagDefinition?> CreateTagAsync(string name)
+    {
+        var all = (await _repo.GetTagsAsync()).ToList();
+        var existing = all.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null) return existing;
+        string[] palette = { "#8B5CF6", "#38BDF8", "#34D399", "#F59E0B", "#2DD4BF", "#6366F1", "#FBBF24", "#F472B6", "#FB7185", "#C084FC", "#94A3B8" };
+        var tag = new TagDefinition
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Name = name,
+            ColorHex = palette[all.Count % palette.Length],
+            SortOrder = all.Count == 0 ? 0 : all.Max(t => t.SortOrder) + 1,
+            IncludeInFileName = true
+        };
+        await _repo.AddTagAsync(tag);
+        return tag;
+    }
+
+    private void GenerateClipThumbnail(VideoItem video, ClipItem clip)
+    {
         // 缩略图：后台生成，不阻塞界面（纯音频素材没有视频帧，不生成缩略图）
+        if (video.IsAudioOnly) return;
         string filePath = video.FilePath;
         string clipId = clip.Id;
-        long thumbMs = inMs;
-        if (!video.IsAudioOnly) _ = Task.Run(async () =>
+        long thumbMs = clip.StartMs;
+        _ = Task.Run(async () =>
         {
             try
             {
@@ -1391,12 +1422,69 @@ public sealed class CutViewModel : ObservableObject
                 Log.Debug(ex, "生成缩略图失败");
             }
         });
+    }
 
-        var overlaps = _clips.Where(c => c.Id != clip.Id && KeyframeExportPlanner.RangesOverlap(clip.StartMs, clip.EndMs, c.StartMs, c.EndMs)).OrderBy(c => c.Number).ToList();
-        string message = $"已加入待导出列表：{clip.Number:000} · {clip.FileName}（{TimeFormatter.FormatDurationText(clip.DurationMs)}）";
-        if (overlaps.Count > 0)
-            message += " · 注意：与 " + string.Join("、", overlaps.Select(c => $"#{c.Number:000}")) + " 重叠";
-        SetStatus(message, overlaps.Count > 0 ? StatusTone.Warning : StatusTone.Success);
+    /// <summary>点击右侧片段卡片（或「编辑」按钮）：打开编辑窗口修改标签 / 文件名。</summary>
+    private async Task EditClipAsync(ClipCardViewModel? card)
+    {
+        if (card is null || _current is null || IsExporting) return;
+        if (!EnsurePlayable()) return;
+        if (_playback.IsPlaying) _playback.Pause();
+
+        var video = _current;
+        var clip = card.Clip;
+        List<TagDefinition> tags;
+        List<TagPreset> presets;
+        try
+        {
+            tags = (await _repo.GetTagsAsync()).ToList();
+            presets = (await _repo.GetPresetsAsync()).ToList();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "读取标签失败");
+            SetStatus("读取标签失败：" + ex.Message, StatusTone.Error);
+            return;
+        }
+
+        var plan = video.IsAudioOnly
+            ? AudioClipPlanner.Plan(clip.StartMs, clip.EndMs, DurationMs)
+            : KeyframeExportPlanner.Plan(clip.StartMs, clip.EndMs, _keyframes, DurationMs);
+        var others = _clips.Where(c => c.Id != clip.Id).ToList();
+        var vm = new ClipConfirmViewModel(video, clip, plan, tags, presets, _settings, DurationMs, others, CreateTagAsync);
+        Log.Debug("[Cut] 打开片段编辑窗 #{Number}", clip.Number);
+        bool saved = _dialogs.ShowClipConfirm(vm);
+        Log.Debug("[Cut] 片段编辑窗返回 {Saved}", saved);
+        if (!saved)
+        {
+            SetStatus("已取消修改。", StatusTone.Info);
+            return;
+        }
+
+        var selectedTags = vm.SelectedTags.ToList();
+        clip.Tags = selectedTags;
+        // 已成功导出的片段不改文件名，避免与已导出文件不一致；未导出片段按新标签重算文件名
+        if (!clip.IsExported) clip.FileName = BuildFileNameFor(video, selectedTags, clip.Number);
+        clip.UpdatedAt = DateTimeOffset.Now;
+        try
+        {
+            await _repo.UpdateClipAsync(clip, selectedTags.Select(t => t.Id).ToList());
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "保存片段修改失败");
+            SetStatus("保存片段修改失败：" + ex.Message, StatusTone.Error);
+            return;
+        }
+        if (vm.RememberSelection)
+        {
+            _settings.LastSelectedTagIds = selectedTags.Select(t => t.Id).ToList();
+            try { await _settingsService.SaveAsync(_settings); }
+            catch (Exception ex) { Log.Warning(ex, "保存上次标签选择失败"); }
+        }
+        card.RefreshAll();
+        RaiseClipProps();
+        SetStatus($"已更新片段 {clip.Number:000}：{clip.FileName}", StatusTone.Success);
     }
 
     private void InsertCardSorted(ClipCardViewModel card)

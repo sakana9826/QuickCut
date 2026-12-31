@@ -272,7 +272,7 @@
                 <views:TimelineControl x:Name="Timeline" Grid.Row="3" Height="96" Margin="0,6,0,0"
                                        DurationMs="{Binding DurationMs}" CurrentMs="{Binding CurrentTimeMs}"
                                        InPointMs="{Binding InPointMs}" OutPointMs="{Binding OutPointMs}"
-                                       KeyframesMs="{Binding KeyframesMs}" />
+                                       KeyframesMs="{Binding KeyframesMs}" Waveform="{Binding WaveformImage}" />
 
                 <!-- 标记状态行 -->
                 <Grid Grid.Row="4" Margin="2,4,2,0">
@@ -323,7 +323,7 @@
                         <TextBlock Text="{Binding ClipsHeaderText}" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
                         <TextBlock Text="{Binding ClipStatusLine}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" />
                         <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
-                                   Text="Enter 确认后加入列表，点「完成当前视频」批量导出。" />
+                                   Text="I 入点 · O 出点 · Enter 直接加入列表 · 点击卡片修改标签" />
                     </StackPanel>
 
                     <ListBox Grid.Row="1" ItemsSource="{Binding Clips}" Padding="12,4,8,8" ScrollViewer.VerticalScrollBarVisibility="Auto"
@@ -339,7 +339,7 @@
                             <DataTemplate>
                                 <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                                         CornerRadius="13" Padding="10" MouseLeftButtonDown="ClipCard_MouseLeftButtonDown" Cursor="Hand"
-                                        ToolTip="点击卡片：把预览定位到该片段的开始位置">
+                                        ToolTip="点击卡片：编辑该片段的标签与文件名">
                                     <StackPanel>
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -409,6 +409,7 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
@@ -416,10 +417,15 @@
                                                     Content="重新导出" Command="{Binding DataContext.RetryClipCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding}" Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}"
                                                     ToolTip="只重新导出这个片段（Stream Copy）" />
-                                            <Button Grid.Column="1" Style="{StaticResource GhostButtonStyle}" Height="28" Padding="8,0" FontSize="11.5" Content="定位"
+                                            <Button Grid.Column="1" Style="{StaticResource GhostButtonStyle}" Height="28" Padding="8,0" FontSize="11.5" Content="编辑"
+                                                    Margin="6,0,0,0"
+                                                    Command="{Binding DataContext.EditClipCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" ToolTip="修改标签与文件名" />
+                                            <Button Grid.Column="2" Style="{StaticResource GhostButtonStyle}" Height="28" Padding="8,0" FontSize="11.5" Content="定位"
+                                                    Margin="4,0,0,0"
                                                     Command="{Binding DataContext.SelectClipCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding}" ToolTip="把预览定位到此片段开始处" />
-                                            <Button Grid.Column="3" Style="{StaticResource GhostButtonStyle}" Height="28" Width="28" Padding="0" FontSize="11"
+                                            <Button Grid.Column="4" Style="{StaticResource GhostButtonStyle}" Height="28" Width="28" Padding="0" FontSize="11"
                                                     Command="{Binding DataContext.DeleteClipCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding}" ToolTip="删除片段（编号不重排）">
                                                 <TextBlock Text="&#xE74D;" FontFamily="Segoe MDL2 Assets" FontSize="12" />
@@ -437,7 +443,7 @@
                         <TextBlock Text="&#xE8C6;" FontFamily="Segoe MDL2 Assets" FontSize="34" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
                         <TextBlock Text="还没有片段" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,12,0,0" HorizontalAlignment="Center" />
                         <TextBlock FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,8,0,0" TextAlignment="Center" TextWrapping="Wrap" LineHeight="19"
-                                   Text="按 I 标记入点、O 标记出点，Enter 确认片段。" />
+                                   Text="按 I 标记入点、O 标记出点，Enter 直接加入待导出列表。" />
                     </StackPanel>
 
                     <!-- 底部提示 -->
@@ -471,7 +477,7 @@
                         <TextBlock Text="出点" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
 
                         <Border Style="{StaticResource KbdStyle}"><TextBlock Text="Enter" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" /></Border>
-                        <TextBlock Text="确认片段" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                        <TextBlock Text="加入列表" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
 
                         <Border Style="{StaticResource KbdStyle}"><TextBlock Text="Esc" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" /></Border>
                         <TextBlock Text="取消标记" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />

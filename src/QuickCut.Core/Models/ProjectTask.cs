@@ -129,6 +129,12 @@ public sealed class TaskBoardItem
     public int ExportedCount { get; set; }
     public int PendingClipCount { get; set; }
     public string? CoverPath { get; set; }
+    /// <summary>本地任务缺少封面时，用于生成封面的视频文件路径（在线任务直接使用下载封面，不需要它）。</summary>
+    public string? CoverSourcePath { get; set; }
+    /// <summary>封面缓存键（本地任务 ID / legacy_local），缩略图服务按它缓存封面文件，避免重复抽帧。</summary>
+    public string? CoverKey { get; set; }
+    /// <summary>抽帧时间点（毫秒）。</summary>
+    public long CoverTimeMs { get; set; }
     public string? Platform { get; set; }
     public string? Author { get; set; }
     public string? OnlineTaskId { get; set; }

@@ -110,7 +110,7 @@ public sealed class MainViewModel : ObservableObject
         _scanner = scanner;
         ConfirmPolicy.SuppressBySettings = () => Settings.SkipConfirmDialogs;
 
-        Home = new HomeViewModel(this, dialogs, repo, board);
+        Home = new HomeViewModel(this, dialogs, repo, board, thumbnails);
         Cut = new CutViewModel(this, repo, analyzer, exporter, playback, thumbnails, settingsService, dialogs, localTasks, waveform);
         Online = new OnlineViewModel(this, download, queueService, cache, ytdlp, settingsService, dialogs, paths);
         Cut.SubtitleChanged += () => OnPropertyChanged(nameof(PageSubtitle));

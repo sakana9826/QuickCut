@@ -321,6 +321,7 @@ public sealed class AutomationRunner
                 case "ui_v13": await RunUiV13Async(); break;
                 case "ui_v131": await RunUiV131Async(); break;
                 case "ui_v133": await RunUiV133Async(); break;
+                case "ui_v134": await RunUiV134Async(); break;
                 default: Check(false, "未知场景：" + _scenario); break;
             }
         }
@@ -387,7 +388,7 @@ public sealed class AutomationRunner
 
         for (int round = 1; round <= 3; round++)
         {
-            int expected = cut.Clips.Count + (round == 2 ? 0 : 1);
+            int before = cut.Clips.Count;
             cut.RequestSeek(1000 + round * 200);
             await Task.Delay(350);
             Key(VK_I);
@@ -397,8 +398,17 @@ public sealed class AutomationRunner
             Key(VK_O);
             await Task.Delay(200);
             Key(VK_RETURN);
+            bool added = await WaitUntilAsync(() => cut.Clips.Count == before + 1, 5000, $"第 {round} 次 Enter 直接加入片段列表");
+            Check(added, $"第 {round} 次 Enter 直接加入待导出片段（共 {cut.Clips.Count} 个）");
+            if (!added) return;
+            await Task.Delay(350);
+            Check(Application.Current.Windows.OfType<ClipConfirmWindow>().All(w => !w.IsVisible), $"第 {round} 次 Enter 不弹出确认窗");
+
+            // 点击刚加入的片段卡片 → 打开编辑窗（验证预览播放器可安全关闭：取消 / 保存各一次）
+            var card = cut.Clips[^1];
+            await FireAsync(() => cut.EditClipCommand.Execute(card));
             var dlg = await WaitForWindowAsync<ClipConfirmWindow>(4000);
-            Check(dlg is not null, $"第 {round} 次 Enter 打开确认窗");
+            Check(dlg is not null, $"第 {round} 次点击片段卡片打开编辑窗");
             if (dlg is null) return;
             await Task.Delay(900);
             if (round == 1) DumpWindows("dialog_open");
@@ -407,17 +417,17 @@ public sealed class AutomationRunner
             {
                 dlg.SimulateCancel();
                 await Task.Delay(700);
-                Check(cut.Clips.Count == expected, $"第 {round} 次取消后不新增片段（共 {cut.Clips.Count} 个）");
+                Check(cut.Clips.Count == before + 1, $"第 {round} 次取消编辑后片段不变（共 {cut.Clips.Count} 个）");
             }
             else
             {
                 dlg.SimulateConfirm();
-                await WaitUntilAsync(() => cut.Clips.Count == expected, 5000, $"第 {round} 次确认后加入片段列表");
-                Check(cut.Clips.Count == expected, $"第 {round} 次确认成功（共 {cut.Clips.Count} 个）");
+                await Task.Delay(700);
+                Check(cut.Clips.Count == before + 1, $"第 {round} 次保存编辑成功（共 {cut.Clips.Count} 个）");
             }
-            await Task.Delay(700);
+            await Task.Delay(500);
             bool dlgGone = Application.Current.Windows.OfType<ClipConfirmWindow>().All(w => !w.IsVisible);
-            Check(dlgGone, $"第 {round} 次确认窗已关闭");
+            Check(dlgGone, $"第 {round} 次编辑窗已关闭");
             await ShotAsync($"dlg_{round:00}_closed");
         }
     }
@@ -560,17 +570,13 @@ public sealed class AutomationRunner
         await ShotAsync("online_07_marked");
 
         Key(VK_RETURN);
-        var dlg = await WaitForWindowAsync<ClipConfirmWindow>(5000);
-        Check(dlg is not null, "Enter 打开原有片段确认窗口");
-        if (dlg is not null)
+        bool onlineAdded = await WaitUntilAsync(() => cut.Clips.Count == 1, 5000, "Enter 直接加入片段");
+        Check(onlineAdded, "Enter 直接加入待导出列表（不弹确认窗）");
+        if (onlineAdded)
         {
-            var cvm = (ClipConfirmViewModel)dlg.DataContext;
-            await Task.Delay(500);
-            Check(!string.IsNullOrWhiteSpace(cvm.FileName), "自动命名沿用原有规则：" + cvm.FileName);
-            await ShotAsync(dlg, "online_08_confirm");
-            dlg.SimulateConfirm();
-            await WaitUntilAsync(() => cut.Clips.Count == 1, 6000, "片段加入待导出列表");
-            Check(cut.Clips.Count == 1, "在线视频片段已确认（共 " + cut.Clips.Count + " 个）");
+            Check(cut.Clips[0].FileName.EndsWith("_001.mp4", StringComparison.OrdinalIgnoreCase), "自动命名沿用原有规则：" + cut.Clips[0].FileName);
+            await Task.Delay(350);
+            await ShotAsync("online_08_clip_added");
         }
 
         // ---------- 导出（与本地视频完全一致的 Stream Copy 导出）----------
@@ -862,15 +868,27 @@ public sealed class AutomationRunner
         await ShotAsync("06_cut_marked");
 
         Key(VK_RETURN);
+        bool added1 = await WaitUntilAsync(() => cut.Clips.Count == 1, 5000, "Enter 直接加入待导出片段列表");
+        Check(added1, "Enter 直接加入待导出片段列表（不弹确认窗）");
+        if (!added1) return;
+        Check(Application.Current.Windows.OfType<ClipConfirmWindow>().All(w => !w.IsVisible), "Enter 后不弹出确认窗");
+        Check(cut.Clips[0].FileName == "1_重庆旅游_001.mp4", "未选标签时自动文件名 = " + cut.Clips[0].FileName);
+        Check(cut.InPointMs is null && cut.OutPointMs is null, "加入后入出点清空");
+        Check(cut.Clips[0].Status == ClipExportStatus.NotExported, "加入后只是待导出状态，尚未导出文件");
+        await WaitUntilAsync(() => cut.Clips[0].HasThumbnail, 8000, "片段缩略图生成", reportTimeout: false);
+
+        // 点击片段卡片 → 打开编辑窗修改标签与文件名
+        await FireAsync(() => cut.EditClipCommand.Execute(cut.Clips[0]));
         var dlg = await WaitForWindowAsync<ClipConfirmWindow>(4000);
-        Check(dlg is not null, "Enter 打开片段确认窗口");
+        Check(dlg is not null, "点击片段卡片打开编辑窗口");
         if (dlg is null) return;
         var cvm = (ClipConfirmViewModel)dlg.DataContext;
         await Task.Delay(500);
+        Check(cvm.IsEditMode && cvm.ClipNumberText == "#001", $"编辑窗模式：{cvm.WindowTitle} {cvm.ClipNumberText}");
         Check(cvm.StartText == "00:00:02.000" && cvm.EndText == "00:00:06.000" && cvm.DurationText.Contains("4.000"),
-            $"确认窗时间信息：{cvm.StartText} – {cvm.EndText}，时长 {cvm.DurationText}");
-        Check(cvm.FileName == "1_重庆旅游_001.mp4", "未选标签时自动文件名 = " + cvm.FileName);
-        Check(cvm.KeyframeNote.Contains("关键帧"), "确认窗展示关键帧说明");
+            $"编辑窗时间信息：{cvm.StartText} – {cvm.EndText}，时长 {cvm.DurationText}");
+        Check(cvm.FileName == "1_重庆旅游_001.mp4", "编辑窗初始自动文件名 = " + cvm.FileName);
+        Check(cvm.KeyframeNote.Contains("关键帧"), "编辑窗展示关键帧说明");
         Check(!cvm.HasOverlapWarning, "第一个片段没有重叠提示");
         await ShotAsync(dlg, "07_confirm_dialog");
 
@@ -889,18 +907,18 @@ public sealed class AutomationRunner
         await Task.Delay(200);
 
         dlg.SimulateConfirm();
-        await WaitUntilAsync(() => cut.Clips.Count == 1, 4000, "确认后加入待导出片段列表");
-        Check(cut.Clips.Count == 1 && cut.Clips[0].FileName == "1_重庆旅游_风景_夜景_001.mp4", "片段 #001 加入列表：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
-        Check(cut.InPointMs is null && cut.OutPointMs is null, "确认后入出点清空");
-        Check(cut.Clips.Count == 1 && cut.Clips[0].Status == ClipExportStatus.NotExported, "确认后只是待导出状态，尚未导出文件");
-        await WaitUntilAsync(() => cut.Clips.Count > 0 && cut.Clips[0].HasThumbnail, 8000, "片段缩略图生成", reportTimeout: false);
+        await WaitUntilAsync(() => Application.Current.Windows.OfType<ClipConfirmWindow>().All(w => !w.IsVisible), 4000, "编辑窗关闭");
+        await Task.Delay(400);
+        Check(cut.Clips.Count == 1 && cut.Clips[0].FileName == "1_重庆旅游_风景_夜景_001.mp4", "编辑保存后片段 #001 文件名：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
+        Check(cut.Clips.Count == 1 && cut.Clips[0].Tags.Count == 2, "编辑保存后片段 #001 标签数 = " + (cut.Clips.Count > 0 ? cut.Clips[0].Tags.Count : 0));
         await Task.Delay(500);
         await ShotAsync("09_cut_clip_added");
 
-        // ---------- 片段 2：与 #001 重叠 + 上次标签自动选中 ----------
-        Key(VK_RETURN); // 没有完整标记时按 Enter 不应打开确认窗
+        // ---------- 片段 2：与 #001 重叠 + 上次标签自动沿用 ----------
+        Key(VK_RETURN); // 没有完整标记时按 Enter 不应加入片段
         await Task.Delay(350);
-        Check(Application.Current.Windows.OfType<ClipConfirmWindow>().All(w => !w.IsVisible), "未标记完整区间时 Enter 不打开确认窗");
+        Check(cut.Clips.Count == 1, "未标记完整区间时 Enter 不新增片段");
+        Check(Application.Current.Windows.OfType<ClipConfirmWindow>().All(w => !w.IsVisible), "未标记完整区间时 Enter 不打开任何窗口");
         Check(cut.StatusMessage.Contains("入点"), "Enter 未标记时提示：" + cut.StatusMessage);
 
         cut.RequestSeek(5000);
@@ -912,20 +930,28 @@ public sealed class AutomationRunner
         Key(VK_O);
         await Task.Delay(220);
         Key(VK_RETURN);
-        var dlg2 = await WaitForWindowAsync<ClipConfirmWindow>(4000);
-        Check(dlg2 is not null, "再次 Enter 打开确认窗");
-        if (dlg2 is not null)
+        bool added2 = await WaitUntilAsync(() => cut.Clips.Count == 2, 5000, "片段 002 直接加入列表");
+        Check(added2, "再次 Enter 直接加入片段 002");
+        if (added2)
         {
-            var cvm2 = (ClipConfirmViewModel)dlg2.DataContext;
-            await Task.Delay(450);
-            Check(cvm2.OverlapWarning.Contains("#001"), "重叠提示（允许创建）：" + cvm2.OverlapWarning);
-            bool remembered = cvm2.VisibleTags.Where(c => c.IsSelected).Select(c => c.Name).OrderBy(n => n).SequenceEqual(new[] { "夜景", "风景" }.OrderBy(n => n));
-            Check(remembered, "自动记住了上次选择的标签（风景、夜景）");
-            Check(cvm2.FileName == "1_重庆旅游_风景_夜景_002.mp4", "片段 002 自动文件名 = " + cvm2.FileName);
-            await ShotAsync(dlg2, "10_confirm_overlap");
-            dlg2.SimulateConfirm();
-            await WaitUntilAsync(() => cut.Clips.Count == 2, 4000, "片段 002 加入列表");
-            Check(cut.Clips.Count == 2 && cut.Clips[1].Number == 2, "片段编号按确认顺序递增（002）");
+            Check(cut.Clips[1].Number == 2, "片段编号按加入顺序递增（002）");
+            Check(cut.Clips[1].FileName == "1_重庆旅游_风景_夜景_002.mp4", "自动沿用上次标签（风景、夜景），片段 002 自动文件名 = " + cut.Clips[1].FileName);
+            await Task.Delay(300);
+            await FireAsync(() => cut.EditClipCommand.Execute(cut.Clips[1]));
+            var dlg2 = await WaitForWindowAsync<ClipConfirmWindow>(4000);
+            Check(dlg2 is not null, "点击片段 002 打开编辑窗");
+            if (dlg2 is not null)
+            {
+                var cvm2 = (ClipConfirmViewModel)dlg2.DataContext;
+                await Task.Delay(450);
+                Check(cvm2.OverlapWarning.Contains("#001"), "重叠提示（允许创建）：" + cvm2.OverlapWarning);
+                bool remembered = cvm2.VisibleTags.Where(c => c.IsSelected).Select(c => c.Name).OrderBy(n => n).SequenceEqual(new[] { "夜景", "风景" }.OrderBy(n => n));
+                Check(remembered, "片段 002 编辑窗回显上次选择的标签（风景、夜景）");
+                await ShotAsync(dlg2, "10_confirm_overlap");
+                dlg2.SimulateCancel();
+                await WaitUntilAsync(() => Application.Current.Windows.OfType<ClipConfirmWindow>().All(w => !w.IsVisible), 4000, "关闭编辑窗");
+                await Task.Delay(300);
+            }
         }
 
         // ---------- 删除片段：编号不重排、不重排后续编号 ----------
@@ -963,15 +989,10 @@ public sealed class AutomationRunner
         Key(VK_O);
         await Task.Delay(220);
         Key(VK_RETURN);
-        var dlg3 = await WaitForWindowAsync<ClipConfirmWindow>(4000);
-        if (dlg3 is not null)
+        bool addedClip3 = await WaitUntilAsync(() => cut.Clips.Count == 2, 5000, "片段 003 直接加入列表");
+        if (addedClip3)
         {
-            var cvm3 = (ClipConfirmViewModel)dlg3.DataContext;
-            await Task.Delay(350);
-            Check(cvm3.ClipNumberText == "#003", "删除后编号不重排，下一个片段为 #003（实际 " + cvm3.ClipNumberText + "）");
-            dlg3.SimulateConfirm();
-            await WaitUntilAsync(() => cut.Clips.Count == 2, 4000, "片段 003 加入列表");
-            Check(cut.Clips.Count == 2 && cut.Clips.Any(c => c.Number == 3) && cut.Clips.All(c => c.Number != 2), "列表为 #001、#003（编号不重排）：" + string.Join(",", cut.Clips.Select(c => c.Number)));
+            Check(cut.Clips.Any(c => c.Number == 3) && cut.Clips.All(c => c.Number != 2), "删除后编号不重排，新片段为 #003（列表：" + string.Join(",", cut.Clips.Select(c => c.Number)) + "）");
         }
         await Task.Delay(600);
         await ShotAsync("12_cut_before_export");
@@ -1013,19 +1034,28 @@ public sealed class AutomationRunner
         Key(VK_O);
         await Task.Delay(220);
         Key(VK_RETURN);
-        var dlg4 = await WaitForWindowAsync<ClipConfirmWindow>(4000);
-        if (dlg4 is not null)
+        bool added4 = await WaitUntilAsync(() => cut.Clips.Count == 1, 5000, "视频 2 片段直接加入列表");
+        if (added4)
         {
-            var cvm4 = (ClipConfirmViewModel)dlg4.DataContext;
-            await Task.Delay(400);
-            // 只保留“风景”：先清空再勾选
-            foreach (var c in cvm4.VisibleTags) c.IsSelected = c.Name == "风景";
-            await Task.Delay(200);
-            Check(cvm4.FileName == "2_葛仙村_风景_001.mp4", "视频 2 片段自动文件名 = " + cvm4.FileName);
-            if (cvm4.HasKeyframeNote) Note("视频 2 关键帧说明：" + cvm4.KeyframeNote.Replace("\n", " "));
-            await ShotAsync(dlg4, "16_hevc_confirm");
-            dlg4.SimulateConfirm();
-            await WaitUntilAsync(() => cut.Clips.Count == 1, 4000, "视频 2 片段加入列表");
+            Check(cut.Clips[0].FileName == "2_葛仙村_风景_夜景_001.mp4", "视频 2 片段默认沿用上次标签：" + cut.Clips[0].FileName);
+            await Task.Delay(300);
+            await FireAsync(() => cut.EditClipCommand.Execute(cut.Clips[0]));
+            var dlg4 = await WaitForWindowAsync<ClipConfirmWindow>(4000);
+            if (dlg4 is not null)
+            {
+                var cvm4 = (ClipConfirmViewModel)dlg4.DataContext;
+                await Task.Delay(400);
+                // 只保留“风景”：先清空再勾选
+                foreach (var c in cvm4.VisibleTags) c.IsSelected = c.Name == "风景";
+                await Task.Delay(200);
+                Check(cvm4.FileName == "2_葛仙村_风景_001.mp4", "视频 2 片段编辑后自动文件名 = " + cvm4.FileName);
+                if (cvm4.HasKeyframeNote) Note("视频 2 关键帧说明：" + cvm4.KeyframeNote.Replace("\n", " "));
+                await ShotAsync(dlg4, "16_hevc_confirm");
+                dlg4.SimulateConfirm();
+                await WaitUntilAsync(() => Application.Current.Windows.OfType<ClipConfirmWindow>().All(w => !w.IsVisible), 4000, "视频 2 编辑窗关闭");
+                await Task.Delay(350);
+                Check(cut.Clips.Count == 1 && cut.Clips[0].FileName == "2_葛仙村_风景_001.mp4", "视频 2 片段保存修改：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
+            }
         }
         // 预先占用目标文件名
         string conflictName = "2_葛仙村_风景_001.mp4";
@@ -1271,9 +1301,11 @@ public sealed class AutomationRunner
         }
     }
 
+    /// <summary>Enter 直接加入片段，再点击片段卡片打开编辑窗设置标签后保存（v1.3.4 新流程）。</summary>
     private async Task<bool> AddClipAsync(long inMs, long outMs, Action<ClipConfirmViewModel> beforeConfirm, string? shotName = null)
     {
         var cut = _vm.Cut;
+        int before = cut.Clips.Count;
         cut.RequestSeek(inMs);
         await Task.Delay(500);
         Key(VK_I);
@@ -1288,10 +1320,19 @@ public sealed class AutomationRunner
             return false;
         }
         Key(VK_RETURN);
+        bool added = await WaitUntilAsync(() => cut.Clips.Count == before + 1, 4000, "Enter 直接加入片段");
+        if (!added)
+        {
+            Check(false, "Enter 未直接加入片段");
+            return false;
+        }
+        await Task.Delay(300);
+        var card = cut.Clips[^1];
+        await FireAsync(() => cut.EditClipCommand.Execute(card));
         var dlg = await WaitForWindowAsync<ClipConfirmWindow>(4000);
         if (dlg is null)
         {
-            Check(false, "Enter 未打开片段确认窗口");
+            Check(false, "点击片段卡片未打开编辑窗口");
             return false;
         }
         var cvm = (ClipConfirmViewModel)dlg.DataContext;
@@ -1299,10 +1340,10 @@ public sealed class AutomationRunner
         beforeConfirm(cvm);
         await Task.Delay(220);
         if (shotName is not null) await ShotAsync(dlg, shotName);
-        int before = cut.Clips.Count;
         dlg.SimulateConfirm();
-        await WaitUntilAsync(() => !dlg.IsVisible, 3000, "确认窗口关闭", reportTimeout: false);
-        return await WaitUntilAsync(() => cut.Clips.Count == before + 1, 4000, "片段加入列表");
+        await WaitUntilAsync(() => !dlg.IsVisible, 3000, "编辑窗口关闭", reportTimeout: false);
+        await Task.Delay(350);
+        return cut.Clips.Count == before + 1;
     }
 
     // =====================================================================
@@ -1335,12 +1376,10 @@ public sealed class AutomationRunner
         Key(VK_O);
         await Task.Delay(240);
         Key(VK_RETURN);
-        var dlg = await WaitForWindowAsync<ClipConfirmWindow>(4000);
-        Check(dlg is not null, "打开确认窗");
-        if (dlg is null) return;
-        await Task.Delay(400);
-        dlg.SimulateConfirm();
-        await WaitUntilAsync(() => cut.Clips.Count == 1, 4000, "片段 001 加入列表");
+        bool crashAdded = await WaitUntilAsync(() => cut.Clips.Count == 1, 4000, "Enter 直接加入片段 001");
+        Check(crashAdded, "Enter 直接加入片段 001（不弹确认窗）");
+        if (!crashAdded) return;
+        await Task.Delay(300);
         Check(cut.Clips.Count == 1 && cut.Clips[0].FileName == "1_重庆旅游_001.mp4", "片段 001 已落库：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
         await Task.Delay(1200);
         await ShotAsync("crash_01_before_kill");
@@ -1817,5 +1856,126 @@ public sealed class AutomationRunner
         Check(FindVisualChild<SmoothProgressBar>(cutView) is not null, "粗剪页使用平滑进度条（SmoothProgressBar）");
         Check(FindVisualChild<ProgressBar>(cutView) is null, "粗剪页不再使用普通 ProgressBar");
         await ShotAsync("uiv133_02_cut_no_abandon");
+    }
+
+    // =====================================================================
+    // 场景 12：v1.3.4 体验优化（进度条波形、任务封面与点击进入、回车直加片段、点击编辑、窗内新建标签）
+    // =====================================================================
+    private async Task RunUiV134Async()
+    {
+        string srcMedia = Path.GetFullPath(Environment.GetEnvironmentVariable("QUICKCUT_TEST_MEDIA")
+            ?? Path.Combine(AppContext.BaseDirectory, "testdata"));
+        string outputDir = Path.Combine(_outDir, "output_v134");
+        if (Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
+        Directory.CreateDirectory(outputDir);
+        string source = Path.Combine(srcMedia, "1_重庆旅游.mp4");
+        if (!File.Exists(source)) { Check(false, "找不到测试素材：" + source); return; }
+
+        // 1) 进入粗剪页
+        _vm.Home.InputDirectory = Path.GetDirectoryName(source)!;
+        _vm.Home.OutputDirectory = outputDir;
+        await _vm.StartCutAsync();
+        bool entered = await WaitUntilAsync(() => _vm.IsCutPage && _vm.Cut.CurrentVideo is not null && !_vm.Cut.IsLoadingVideo && _vm.Cut.DurationMs > 0, 25000, "进入粗剪页");
+        if (!entered) return;
+        var cut = _vm.Cut;
+        var cutView = FindVisualChild<CutView>(_window);
+        Check(cutView is not null, "找到粗剪页面");
+        if (cutView is null) return;
+
+        // 2) 进度条轨道显示音频波形
+        bool waveReady = await WaitUntilAsync(() => cut.WaveformImage is not null, 20000, "生成音频波形", reportTimeout: false);
+        Check(waveReady, "粗剪页已生成音频波形");
+        var timeline = FindVisualChild<TimelineControl>(cutView);
+        Check(timeline is not null && timeline.Waveform is not null, "进度条（时间轴）已绑定音频波形");
+        await ShotAsync("uiv134_01_cut_waveform");
+
+        // 3) I/O + Enter 直接加入右侧待导出列表（不弹窗）
+        Key(VK_SPACE);
+        await WaitUntilAsync(() => !cut.IsPlaying, 3000, "暂停", reportTimeout: false);
+        cut.RequestSeek(1000);
+        await Task.Delay(450);
+        Key(VK_I);
+        await Task.Delay(220);
+        cut.RequestSeek(3000);
+        await Task.Delay(450);
+        Key(VK_O);
+        await Task.Delay(220);
+        Key(VK_RETURN);
+        bool added = await WaitUntilAsync(() => cut.Clips.Count == 1, 5000, "Enter 直接加入片段");
+        Check(added, "I/O 后按 Enter 直接加入右侧待导出列表");
+        await Task.Delay(400);
+        Check(Application.Current.Windows.OfType<ClipConfirmWindow>().All(w => !w.IsVisible), "Enter 后不弹确认窗");
+        if (!added) return;
+        Check(cut.Clips[0].FileName == "1_重庆旅游_001.mp4", "直接加入片段自动命名：" + cut.Clips[0].FileName);
+        await WaitUntilAsync(() => cut.Clips[0].HasThumbnail, 8000, "片段缩略图", reportTimeout: false);
+        await ShotAsync("uiv134_02_clip_added");
+
+        // 4) 点击片段卡片进入编辑窗；标签区可以直接新建标签；保存后片段标签与文件名更新
+        await FireAsync(() => cut.EditClipCommand.Execute(cut.Clips[0]));
+        var dlg = await WaitForWindowAsync<ClipConfirmWindow>(4000);
+        Check(dlg is not null, "点击片段卡片打开编辑窗口");
+        if (dlg is null) return;
+        var cvm = (ClipConfirmViewModel)dlg.DataContext;
+        await Task.Delay(500);
+        Check(cvm.IsEditMode && cvm.WindowTitle == "编辑片段", "窗口标题为「编辑片段」");
+        Check(cvm.Presets.Count > 0 && cvm.Presets[0].Name == "不使用预设", "预设下拉首项为「不使用预设」");
+        var addTagBtn = FindVisualByName<Button>(dlg, "AddTagButton");
+        Check(addTagBtn is not null && (addTagBtn.Content?.ToString() ?? "").Contains("新建标签"), "标签区有「＋ 新建标签」按钮");
+        string newTagName = "自动化标签" + DateTime.Now.ToString("HHmmss");
+        cvm.StartAddTagCommand.Execute(null);
+        await Task.Delay(250);
+        cvm.NewTagName = newTagName;
+        await Task.Delay(120);
+        await FireAsync(() => cvm.ConfirmAddTagCommand.Execute(null));
+        bool tagAdded = await WaitUntilAsync(() => cvm.VisibleTags.Any(t => t.Name == newTagName && t.IsSelected), 4000, "新建标签并选中");
+        Check(tagAdded, "编辑窗内直接新建标签并自动选中：" + newTagName);
+        await Task.Delay(250);
+        Check(cvm.FileName.Contains(newTagName), "新标签参与自动命名：" + cvm.FileName);
+        await ShotAsync(dlg, "uiv134_03_edit_add_tag");
+        dlg.SimulateConfirm();
+        await WaitUntilAsync(() => Application.Current.Windows.OfType<ClipConfirmWindow>().All(w => !w.IsVisible), 4000, "编辑窗关闭");
+        await Task.Delay(400);
+        Check(cut.Clips[0].Tags.Any(t => t.Name == newTagName), "片段已保存新标签");
+        Check(cut.Clips[0].FileName.Contains(newTagName), "片段文件名已更新：" + cut.Clips[0].FileName);
+        await ShotAsync("uiv134_04_clip_edited");
+
+        // 5) 返回首页：本地任务卡片生成预览封面，点击卡片可再次进入任务
+        await FireAsync(() => _vm.NavigateHomeCommand.Execute(null));
+        bool home = await WaitUntilAsync(() => !_vm.IsCutPage && _vm.Home.Tasks.Count > 0, 6000, "返回首页");
+        if (!home) return;
+        var card = _vm.Home.Tasks.FirstOrDefault(c => c.IsLegacy) ?? _vm.Home.Tasks[0];
+        bool cover = await WaitUntilAsync(() => card.HasCover, 15000, "任务卡片生成预览封面", reportTimeout: false);
+        Check(cover, "任务卡片显示视频预览封面");
+        await Task.Delay(500);
+        await ShotAsync("uiv134_05_home_cover");
+
+        var homeView = FindVisualChild<HomeView>(_window);
+        var cardBorder = homeView is null ? null : FindTaskCardBorder(homeView, card);
+        Check(cardBorder is not null, "找到任务卡片");
+        if (cardBorder is not null)
+        {
+            cardBorder.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            {
+                RoutedEvent = UIElement.MouseLeftButtonDownEvent,
+                Source = cardBorder
+            });
+            bool reentered = await WaitUntilAsync(() => _vm.IsCutPage && cut.CurrentVideo is not null && !cut.IsLoadingVideo, 15000, "点击任务卡片进入任务");
+            Check(reentered, "点击任务卡片可进入该任务");
+            await ShotAsync("uiv134_06_card_click_enter");
+        }
+    }
+
+    private static Border? FindTaskCardBorder(DependencyObject root, TaskCardViewModel card)
+    {
+        Border? found = null;
+        void Walk(DependencyObject d)
+        {
+            if (found is not null) return;
+            if (d is Border b && ReferenceEquals(b.DataContext, card) && b.Cursor == Cursors.Hand) { found = b; return; }
+            int count = VisualTreeHelper.GetChildrenCount(d);
+            for (int i = 0; i < count; i++) Walk(VisualTreeHelper.GetChild(d, i));
+        }
+        Walk(root);
+        return found;
     }
 }

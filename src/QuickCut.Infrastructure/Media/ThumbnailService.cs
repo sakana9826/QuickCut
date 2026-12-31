@@ -25,6 +25,8 @@ public sealed class ThumbnailService : IThumbnailService
             var safeId = string.Concat(clipId.Where(c => char.IsLetterOrDigit(c) || c == '-' || c == '_'));
             if (safeId.Length == 0) safeId = Guid.NewGuid().ToString("N");
             var output = Path.Combine(_paths.ThumbnailDirectory, safeId + ".jpg");
+            // 已生成过（例如任务封面按任务 ID 缓存）直接复用，避免每次刷新任务列表都重新抽帧
+            if (File.Exists(output) && new FileInfo(output).Length > 0) return output;
             var seconds = Math.Max(0, timeMs) / 1000.0;
             var args = new[]
             {

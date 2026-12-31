@@ -33,7 +33,7 @@ public sealed class FfmpegWaveformService : IWaveformService
             var fi = new FileInfo(mediaPath);
             var dir = Path.Combine(_paths.ThumbnailDirectory, "waveforms");
             Directory.CreateDirectory(dir);
-            var key = $"{fi.FullName.ToLowerInvariant()}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
+            var key = $"{fi.FullName.ToLowerInvariant()}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}|v2";
             var hash = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant()[..20];
             var output = Path.Combine(dir, "wave_" + hash + ".png");
             if (File.Exists(output) && new FileInfo(output).Length > 0) return output;
@@ -49,7 +49,7 @@ public sealed class FfmpegWaveformService : IWaveformService
                 {
                     "-hide_banner", "-loglevel", "error", "-nostats", "-y",
                     "-i", mediaPath,
-                    "-filter_complex", "aformat=channel_layouts=mono,showwavespic=s=1400x180:colors=0x6EA8FE",
+                    "-filter_complex", "aformat=channel_layouts=mono,showwavespic=s=1400x180:colors=0x8B5CF6:scale=sqrt",
                     "-frames:v", "1",
                     temp
                 };

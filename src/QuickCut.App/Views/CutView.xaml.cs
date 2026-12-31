@@ -199,7 +199,7 @@ public partial class CutView : UserControl
     {
         if (sender is FrameworkElement fe && fe.DataContext is ClipCardViewModel card)
         {
-            Vm?.SelectClipCommand.Execute(card);
+            if (Vm is { } vm && vm.EditClipCommand.CanExecute(card)) vm.EditClipCommand.Execute(card);
             e.Handled = true;
         }
     }

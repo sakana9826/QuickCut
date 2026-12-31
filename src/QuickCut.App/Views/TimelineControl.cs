@@ -62,11 +62,17 @@ public sealed class TimelineControl : FrameworkElement
         nameof(KeyframesMs), typeof(IReadOnlyList<long>), typeof(TimelineControl),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty WaveformProperty = DependencyProperty.Register(
+        nameof(Waveform), typeof(ImageSource), typeof(TimelineControl),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
     public long DurationMs { get => (long)GetValue(DurationMsProperty); set => SetValue(DurationMsProperty, value); }
     public long CurrentMs { get => (long)GetValue(CurrentMsProperty); set => SetValue(CurrentMsProperty, value); }
     public long? InPointMs { get => (long?)GetValue(InPointMsProperty); set => SetValue(InPointMsProperty, value); }
     public long? OutPointMs { get => (long?)GetValue(OutPointMsProperty); set => SetValue(OutPointMsProperty, value); }
     public IReadOnlyList<long>? KeyframesMs { get => (IReadOnlyList<long>?)GetValue(KeyframesMsProperty); set => SetValue(KeyframesMsProperty, value); }
+    /// <summary>音频波形图（由 FFmpeg showwavespic 生成的透明 PNG），铺在进度条轨道内部。</summary>
+    public ImageSource? Waveform { get => (ImageSource?)GetValue(WaveformProperty); set => SetValue(WaveformProperty, value); }
 
     // ===== 事件 =====
     public event Action? ScrubStarted;
@@ -259,6 +265,18 @@ public sealed class TimelineControl : FrameworkElement
         {
             DrawText(dc, "未加载视频", new Point(TrackX0 + TrackWidth / 2, TrackTop + 5), 12, textMuted, dpi, center: true);
             return;
+        }
+
+        // 音频波形：铺在轨道内部（裁剪到圆角轨道范围，不遮挡 I/O 与播放头）
+        var waveform = Waveform;
+        if (waveform is not null)
+        {
+            var trackRect = new Rect(TrackX0 + 1, TrackTop + 1, Math.Max(1, TrackWidth - 2), TrackHeight - 2);
+            dc.PushClip(new RectangleGeometry(trackRect, 8, 8));
+            dc.PushOpacity(0.9);
+            dc.DrawImage(waveform, new Rect(TrackX0 + 3, TrackTop + 3, Math.Max(1, TrackWidth - 6), TrackHeight - 6));
+            dc.Pop();
+            dc.Pop();
         }
 
         // 已播放部分（很淡的进度）

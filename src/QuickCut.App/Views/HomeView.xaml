@@ -57,6 +57,13 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="TaskCardStyle" TargetType="Border" BasedOn="{StaticResource CardBorderStyle}">
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
         <Style x:Key="StatCompletedStyle" TargetType="Button" BasedOn="{StaticResource StatButtonStyle}">
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsFilterCompleted}" Value="True">
@@ -203,7 +210,9 @@
                 <ItemsControl ItemsSource="{Binding Tasks}" Visibility="{Binding HasTasks, Converter={StaticResource BoolToVis}}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Style="{StaticResource CardBorderStyle}" Padding="16,14" Margin="0,0,0,12">
+                            <Border Style="{StaticResource TaskCardStyle}" Padding="16,14" Margin="0,0,0,12"
+                                    Cursor="Hand" MouseLeftButtonDown="TaskCard_MouseLeftButtonDown"
+                                    ToolTip="点击卡片进入该任务">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />

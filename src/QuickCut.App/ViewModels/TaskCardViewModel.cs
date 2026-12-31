@@ -8,7 +8,7 @@ namespace QuickCut.App.ViewModels;
 /// <summary>首页统一任务列表里的一张任务卡片（本地文件夹任务 / 在线任务）。</summary>
 public sealed class TaskCardViewModel : ObservableObject
 {
-    private readonly ImageSource? _cover;
+    private ImageSource? _cover;
 
     public TaskBoardItem Item { get; }
 
@@ -54,6 +54,17 @@ public sealed class TaskCardViewModel : ObservableObject
     public ImageSource? Cover => _cover;
     public bool HasCover => _cover is not null;
     public string CoverGlyph => Item.IsOnline ? "\uE774" : (IsAudio ? "\uE8D6" : "\uE714");
+
+    /// <summary>后台生成封面后更新卡片预览图。</summary>
+    public void SetCover(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        var image = ImageLoader.Load(path, 200);
+        if (image is null) return;
+        _cover = image;
+        OnPropertyChanged(nameof(Cover));
+        OnPropertyChanged(nameof(HasCover));
+    }
 
     public string ErrorMessage => Item.ErrorMessage ?? "";
     public bool HasError => !string.IsNullOrEmpty(Item.ErrorMessage);

@@ -30,6 +30,33 @@ public partial class HomeView : UserControl
 
     private void ScheduleMenuClose() => _menuCloseTimer.Start();
 
+    /// <summary>点击任务卡片任意非按钮区域 → 直接进入该任务（继续处理）。</summary>
+    private void TaskCard_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (IsInteractiveSource(e.OriginalSource as DependencyObject)) return;
+        if (sender is not FrameworkElement fe || fe.DataContext is not TaskCardViewModel card) return;
+        if (DataContext is not HomeViewModel vm) return;
+        if (!vm.ContinueTaskCommand.CanExecute(card)) return;
+        vm.ContinueTaskCommand.Execute(card);
+        e.Handled = true;
+    }
+
+    /// <summary>点击是否落在卡片内的按钮/下拉框/输入框/滚动条上（这些控件自己处理点击）。</summary>
+    private static bool IsInteractiveSource(DependencyObject? source)
+    {
+        var current = source;
+        while (current is not null)
+        {
+            if (current is ButtonBase || current is ComboBox || current is TextBoxBase || current is ScrollBar || current is Thumb)
+                return true;
+            if (current is Visual or System.Windows.Media.Media3D.Visual3D)
+                current = VisualTreeHelper.GetParent(current);
+            else
+                current = LogicalTreeHelper.GetParent(current);
+        }
+        return false;
+    }
+
     private void NewTaskMenu_MouseEnter(object sender, MouseEventArgs e) => OpenMenu();
     private void NewTaskMenu_MouseLeave(object sender, MouseEventArgs e) => ScheduleMenuClose();
     private void NewTaskPopup_MouseEnter(object sender, MouseEventArgs e) => OpenMenu();
