@@ -250,9 +250,14 @@
                                          ToolTip="如 http://127.0.0.1:7890；留空直连" />
                             </Grid>
                             <Grid>
-                                <Button Content="清除 Cookie 配置" Style="{StaticResource GhostButtonStyle}" Height="32" Padding="10,0" FontSize="12"
-                                        HorizontalAlignment="Left" Command="{Binding ClearCookieCommand}"
-                                        ToolTip="清空浏览器 Cookie 与 Cookie 文件设置" />
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="在线下载与缓存" Style="{StaticResource GhostButtonStyle}" Height="32" Padding="10,0" FontSize="12"
+                                            Command="{Binding OpenOnlineCacheCommand}"
+                                            ToolTip="打开在线下载队列、更新 yt-dlp 与清理缓存" />
+                                    <Button Content="清除 Cookie 配置" Style="{StaticResource GhostButtonStyle}" Height="32" Padding="10,0" FontSize="12" Margin="8,0,0,0"
+                                            Command="{Binding ClearCookieCommand}"
+                                            ToolTip="清空浏览器 Cookie 与 Cookie 文件设置" />
+                                </StackPanel>
                                 <TextBlock Text="Cookie 仅本地使用" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
                                            HorizontalAlignment="Right" VerticalAlignment="Center" />
                             </Grid>

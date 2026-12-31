@@ -322,6 +322,7 @@ public sealed class AutomationRunner
                 case "ui_v131": await RunUiV131Async(); break;
                 case "ui_v133": await RunUiV133Async(); break;
                 case "ui_v134": await RunUiV134Async(); break;
+                case "ui_v135": await RunUiV135Async(); break;
                 default: Check(false, "未知场景：" + _scenario); break;
             }
         }
@@ -1962,6 +1963,88 @@ public sealed class AutomationRunner
             bool reentered = await WaitUntilAsync(() => _vm.IsCutPage && cut.CurrentVideo is not null && !cut.IsLoadingVideo, 15000, "点击任务卡片进入任务");
             Check(reentered, "点击任务卡片可进入该任务");
             await ShotAsync("uiv134_06_card_click_enter");
+        }
+    }
+
+    // =====================================================================
+    // 场景 13：v1.3.5 清理重复入口与多余说明（粗剪页去掉重复的标签管理/设置按钮，首页去掉底部状态条与提示文案）
+    // =====================================================================
+    private async Task RunUiV135Async()
+    {
+        string srcMedia = Path.GetFullPath(Environment.GetEnvironmentVariable("QUICKCUT_TEST_MEDIA")
+            ?? Path.Combine(AppContext.BaseDirectory, "testdata"));
+        string outputDir = Path.Combine(_outDir, "output_v135");
+        if (Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
+        Directory.CreateDirectory(outputDir);
+        string source = Path.Combine(srcMedia, "1_重庆旅游.mp4");
+        if (!File.Exists(source)) { Check(false, "找不到测试素材：" + source); return; }
+
+        // 1) 粗剪页：不再有重复的「标签管理」「设置」按钮，也不再有重复的提示文案
+        _vm.Home.InputDirectory = Path.GetDirectoryName(source)!;
+        _vm.Home.OutputDirectory = outputDir;
+        await _vm.StartCutAsync();
+        bool entered = await WaitUntilAsync(() => _vm.IsCutPage && _vm.Cut.CurrentVideo is not null && !_vm.Cut.IsLoadingVideo && _vm.Cut.DurationMs > 0, 25000, "进入粗剪页");
+        if (!entered) return;
+        var cutView = FindVisualChild<CutView>(_window);
+        Check(cutView is not null, "找到粗剪页面");
+        if (cutView is null) return;
+        await Task.Delay(700);
+        string cutText = CollectText(cutView);
+        var cutButtonTexts = CollectButtons(cutView).Select(b => CollectText(b).Replace("|", "").Trim()).ToList();
+        Check(!cutButtonTexts.Contains("标签管理"), "粗剪页不再有重复的「标签管理」按钮");
+        Check(!cutButtonTexts.Contains("设置"), "粗剪页不再有重复的「设置」按钮");
+        Check(!cutText.Contains("点击定位"), "粗剪页不再显示预览操作提示文案");
+        Check(!cutText.Contains("导出使用 Stream Copy"), "粗剪页不再显示底部 Stream Copy 说明");
+        Check(!cutText.Contains("保持原编码与画质"), "导出进度面板不再显示多余副标题");
+        Check(!cutText.Contains("Space 播放/暂停"), "粗剪页状态栏不再重复快捷键说明");
+        Check(cutText.Contains("删除视频") && cutText.Contains("完成当前视频"), "粗剪页仍保留「删除视频」「完成当前视频」按钮");
+        await ShotAsync("uiv135_01_cut_clean");
+
+        // 2) 首页：去掉底部 FFmpeg 状态条、辅助按钮与提示文案
+        await FireAsync(() => _vm.NavigateHomeCommand.Execute(null));
+        bool home = await WaitUntilAsync(() => !_vm.IsCutPage && _vm.Home.Tasks.Count > 0, 6000, "返回首页");
+        if (!home) return;
+        await Task.Delay(700);
+        var homeView = FindVisualChild<HomeView>(_window);
+        Check(homeView is not null, "找到首页");
+        if (homeView is null) return;
+        string homeText = CollectText(homeView);
+        Check(!homeText.Contains("重新检测"), "首页不再显示底部「重新检测」按钮");
+        Check(!homeText.Contains("刷新列表"), "首页不再显示底部「刷新列表」按钮");
+        Check(!homeText.Contains("在线下载与缓存"), "首页不再显示底部「在线下载与缓存」按钮");
+        Check(!homeText.Contains("FFprobe"), "首页不再显示底部 FFmpeg 状态条");
+        Check(!homeText.Contains("提示：任务按最近操作时间排序"), "首页不再显示底部提示文案");
+        Check(!homeText.Contains("本地与在线任务统一在这里排队"), "首页标题下不再显示副标题说明");
+        Check(homeText.Contains("我的处理任务") && homeText.Contains("新建任务"), "首页标题与「新建任务」入口保留");
+        await ShotAsync("uiv135_02_home_clean");
+
+        // 3) 设置抽屉：提供「在线下载与缓存」入口，点击后关闭抽屉并进入在线下载队列页
+        await FireAsync(() => _vm.OpenSettingsDrawerCommand.Execute(null));
+        bool drawer = await WaitUntilAsync(() => _vm.DrawerMode == AppDrawerMode.Settings && _vm.SettingsDrawerViewModel is not null, 4000, "打开设置抽屉");
+        if (!drawer) return;
+        await Task.Delay(400);
+        var drawerButtons = CollectButtons(_window.DrawerPanel);
+        var cacheBtn = drawerButtons.FirstOrDefault(b => (b.Content?.ToString() ?? "").Contains("在线下载与缓存"));
+        Check(cacheBtn is not null, "设置抽屉包含「在线下载与缓存」入口");
+        if (cacheBtn is not null)
+        {
+            await FireAsync(() => cacheBtn.Command?.Execute(null));
+            bool online = await WaitUntilAsync(() => !_vm.IsDrawerOpen && _vm.IsOnlinePage, 6000, "从设置打开在线下载与缓存页");
+            Check(online, "点击设置里的「在线下载与缓存」后关闭抽屉并进入在线页");
+            await Task.Delay(700);
+            var onlineView = FindVisualChild<OnlineView>(_window);
+            Check(onlineView is not null, "找到在线下载与缓存页");
+            if (onlineView is not null)
+            {
+                var onlineButtons = CollectButtons(onlineView).Select(b => b.Content?.ToString() ?? "").ToList();
+                Check(!onlineButtons.Contains("设置"), "在线页不再有重复的「设置」按钮");
+                Check(!onlineButtons.Contains("Cookie 设置"), "在线页不再有重复的「Cookie 设置」按钮");
+                string onlineText = CollectText(onlineView);
+                Check(!onlineText.Contains("支持 YouTube、Bilibili"), "在线页不再显示平台支持说明长文案");
+                Check(!onlineText.Contains("缓存保存在数据目录"), "在线页不再显示缓存说明长文案");
+                Check(!onlineText.Contains("视频模式：下载视频"), "在线页不再显示模式说明长文案");
+                await ShotAsync("uiv135_03_online_clean");
+            }
         }
     }
 

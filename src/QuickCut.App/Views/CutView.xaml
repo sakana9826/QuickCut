@@ -23,14 +23,13 @@
                 <ColumnDefinition Width="392" />
             </Grid.ColumnDefinitions>
 
-            <!-- ================= 左侧：当前视频信息 / 视频列表 / 入口 ================= -->
+            <!-- ================= 左侧：当前视频信息 / 视频列表 ================= -->
             <Border Grid.Column="0" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <!-- 返回 + 当前视频信息 -->
@@ -113,29 +112,6 @@
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
-
-                    <!-- 入口按钮 -->
-                    <Grid Grid.Row="3" Margin="12,6,12,12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="8" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Button Grid.Column="0" Style="{StaticResource SecondaryButtonStyle}" Height="36" FontSize="12.5" Padding="6,0"
-                                Command="{Binding OpenTagManagerCommand}" ToolTip="管理标签与标签预设">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE8EC;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
-                                <TextBlock Text="标签管理" Margin="7,0,0,0" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button Grid.Column="2" Style="{StaticResource SecondaryButtonStyle}" Height="36" FontSize="12.5" Padding="6,0"
-                                Command="{Binding OpenSettingsCommand}" ToolTip="目录、播放、主题、FFmpeg 等设置">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
-                                <TextBlock Text="设置" Margin="7,0,0,0" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                    </Grid>
                 </Grid>
             </Border>
 
@@ -156,8 +132,6 @@
                                    TextTrimming="CharacterEllipsis" MaxWidth="520" />
                         <TextBlock Text="{Binding LoadingText}" FontSize="12" Foreground="{DynamicResource AccentHoverBrush}" Margin="12,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
-                    <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                               Text="{Binding PreviewHintText}" />
                 </Grid>
 
                 <!-- 预览画面 -->
@@ -222,12 +196,6 @@
 
                                 <controls:SmoothProgressBar Margin="2,12,2,0" Height="7" Maximum="{Binding DurationMs, Mode=OneWay}"
                                              Value="{Binding CurrentTimeMs, Mode=OneWay}" AnimationDuration="0:0:0.16" />
-                                <Grid Margin="2,8,2,0">
-                                    <TextBlock Text="点击定位 · I 入点 · O 出点 · Enter 确认"
-                                               FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
-                                    <TextBlock HorizontalAlignment="Right" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                                               Text="音频流复制导出" />
-                                </Grid>
                             </StackPanel>
                         </Grid>
                     </Grid>
@@ -316,14 +284,11 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <StackPanel Grid.Row="0" Margin="16,14,16,8">
                         <TextBlock Text="{Binding ClipsHeaderText}" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
                         <TextBlock Text="{Binding ClipStatusLine}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" />
-                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
-                                   Text="I 入点 · O 出点 · Enter 直接加入列表 · 点击卡片修改标签" />
                     </StackPanel>
 
                     <ListBox Grid.Row="1" ItemsSource="{Binding Clips}" Padding="12,4,8,8" ScrollViewer.VerticalScrollBarVisibility="Auto"
@@ -443,14 +408,8 @@
                         <TextBlock Text="&#xE8C6;" FontFamily="Segoe MDL2 Assets" FontSize="34" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
                         <TextBlock Text="还没有片段" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,12,0,0" HorizontalAlignment="Center" />
                         <TextBlock FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,8,0,0" TextAlignment="Center" TextWrapping="Wrap" LineHeight="19"
-                                   Text="按 I 标记入点、O 标记出点，Enter 直接加入待导出列表。" />
+                                   Text="按 I / O 标记，Enter 加入列表。" />
                     </StackPanel>
-
-                    <!-- 底部提示 -->
-                    <Border Grid.Row="2" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="16,10">
-                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" LineHeight="18"
-                                   Text="{Binding AudioHintText}" />
-                    </Border>
                 </Grid>
             </Border>
         </Grid>
@@ -493,9 +452,6 @@
                 </StackPanel>
 
                 <!-- 处理状态 -->
-                <TextBlock Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="18,0,18,0" FontSize="12"
-                           Foreground="{DynamicResource TextSecondaryBrush}" Text="{Binding ClipStatusLine}" />
-
                 <!-- 删除视频（回收站） + 完成当前视频 -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource DangerButtonStyle}" Height="44" Padding="11,0" Margin="0,0,8,0" FontSize="12.5"
@@ -540,8 +496,6 @@
                         </Border>
                         <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
                             <TextBlock Text="正在导出片段（Stream Copy）" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                            <TextBlock Text="保持原编码与画质，不重新编码" FontSize="11.5"
-                                       Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0" />
                         </StackPanel>
                     </StackPanel>
 
@@ -560,8 +514,6 @@
                     <controls:SmoothProgressBar Value="{Binding ExportOverallPercent, Mode=OneWay}" Maximum="100" Height="10" Margin="0,6,0,0" />
 
                     <Grid Margin="0,20,0,0">
-                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="380"
-                                   Text="只停止未完成任务，已导出的片段会保留。" />
                         <Button HorizontalAlignment="Right" Style="{StaticResource DangerButtonStyle}" Content="取消导出（剩余任务）"
                                 Command="{Binding CancelExportCommand}" IsEnabled="{Binding CanCancelExport}" />
                     </Grid>

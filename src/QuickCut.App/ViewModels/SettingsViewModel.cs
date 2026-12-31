@@ -44,6 +44,7 @@ public sealed class SettingsViewModel : ObservableObject
     private readonly IFfmpegTools _tools;
     private readonly IYtDlpTools _ytdlp;
     private readonly IDialogService _dialogs;
+    private readonly Action? _openOnlineCache;
     private string _statusMessage = "";
     private bool _statusIsError;
     private bool _isDetecting;
@@ -136,15 +137,18 @@ public sealed class SettingsViewModel : ObservableObject
     public AsyncRelayCommand DetectCommand { get; }
     public RelayCommand SaveCommand { get; }
     public RelayCommand CancelCommand { get; }
+    public RelayCommand OpenOnlineCacheCommand { get; }
 
     public event Action<bool>? CloseRequested;
 
-    public SettingsViewModel(AppSettings current, IFfmpegTools tools, IYtDlpTools ytdlp, IDialogService dialogs, IReadOnlyList<TagPreset> presets, string dataDirectory)
+    public SettingsViewModel(AppSettings current, IFfmpegTools tools, IYtDlpTools ytdlp, IDialogService dialogs, IReadOnlyList<TagPreset> presets, string dataDirectory, Action? openOnlineCache = null)
     {
         _original = current.Clone();
         _tools = tools;
         _ytdlp = ytdlp;
         _dialogs = dialogs;
+        _openOnlineCache = openOnlineCache;
+        OpenOnlineCacheCommand = new RelayCommand(() => _openOnlineCache?.Invoke());
         DataDirectoryHint = "数据目录：" + dataDirectory;
 
         InputDirectory = current.DefaultInputDirectory;

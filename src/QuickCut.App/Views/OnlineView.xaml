@@ -18,29 +18,13 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel>
-                        <Border HorizontalAlignment="Left" Style="{StaticResource PillBorderStyle}" Background="{DynamicResource InfoSoftBrush}"
-                                BorderBrush="{DynamicResource InfoBrush}" Padding="11,4" Margin="0,0,0,12">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="11" Foreground="{DynamicResource InfoBrush}" VerticalAlignment="Center" />
-                                <TextBlock Text="在线视频 · 解析下载后进入同一套粗剪流程" FontSize="12" Foreground="{DynamicResource InfoBrush}" Margin="7,0,0,0" />
-                            </StackPanel>
-                        </Border>
                         <TextBlock Text="在线视频解析与粗剪" FontSize="32" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                        <TextBlock Margin="2,8,0,0" FontSize="13.5" TextWrapping="Wrap" MaxWidth="760" HorizontalAlignment="Left"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Text="粘贴链接 → 解析 → 下载 → 进入粗剪。" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,6,0,0">
                         <Button Style="{StaticResource GhostButtonStyle}" Height="38" Command="{Binding BackCommand}" ToolTip="返回首页">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE72B;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
                                 <TextBlock Text="返回首页" Margin="7,0,0,0" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource GhostButtonStyle}" Height="38" Margin="8,0,0,0" Command="{Binding OpenSettingsCommand}" ToolTip="Cookie、代理、yt-dlp 与缓存等设置">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
-                                <TextBlock Text="设置" Margin="7,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -77,7 +61,6 @@
                                           ToolTip="保留原始编码，或转为 MP3 / M4A / WAV" />
                             </StackPanel>
                         </StackPanel>
-                        <TextBlock Text="{Binding ModeHint}" Margin="2,8,0,0" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
 
                         <Grid Margin="0,12,0,0">
                             <Grid.ColumnDefinitions>
@@ -98,8 +81,6 @@
                                 </StackPanel>
                             </Button>
                         </Grid>
-                        <TextBlock Margin="2,9,0,0" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                                   Text="支持 YouTube、Bilibili、小红书、抖音、TikTok；仅支持公开内容，不支持播放列表、直播、DRM 或付费内容。" />
 
                         <!-- yt-dlp 状态 -->
                         <Grid Margin="0,12,0,0">
@@ -358,17 +339,11 @@
                         <TextBlock Text="{Binding OutputDirectoryHint}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="98,6,0,0" />
 
                         <Grid Margin="0,14,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
                             <StackPanel>
                                 <TextBlock Text="Cookie 授权" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" />
                                 <TextBlock Text="{Binding CookieSummary}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"
                                            Margin="0,4,12,0" MaxWidth="760" HorizontalAlignment="Left" />
                             </StackPanel>
-                            <Button Grid.Column="1" Content="Cookie 设置" Style="{StaticResource SecondaryButtonStyle}" Height="34" Padding="14,0" VerticalAlignment="Center"
-                                    Command="{Binding OpenSettingsCommand}" />
                         </Grid>
 
                         <Grid Margin="0,14,0,0">
@@ -390,8 +365,6 @@
                                         ToolTip="只清理未被引用的缓存文件" />
                             </StackPanel>
                         </Grid>
-                        <TextBlock Margin="0,12,0,0" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                                   Text="缓存保存在数据目录，只清理未被引用的文件；容量、Cookie 与 yt-dlp 路径在设置中调整。" />
                     </StackPanel>
                 </Border>
             </StackPanel>

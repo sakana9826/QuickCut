@@ -86,7 +86,6 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="{Binding ScopeTitle}" FontSize="28" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                        <TextBlock Text="{Binding ScopeSubtitle}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="1,6,0,0" />
                     </StackPanel>
                     <!-- 唯一新建任务入口：悬停或点击展开下拉菜单选择任务来源 -->
                     <Grid x:Name="NewTaskMenu" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right"
@@ -342,42 +341,6 @@
                                    HorizontalAlignment="Center" Margin="0,6,0,0" TextWrapping="Wrap" MaxWidth="560" TextAlignment="Center" />
                     </StackPanel>
                 </Border>
-
-                <!-- 底部：FFmpeg 状态 -->
-                <Border Margin="0,6,0,0" Style="{StaticResource CardBorderStyle}" Padding="16,11">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <Ellipse Width="9" Height="9" VerticalAlignment="Center">
-                            <Ellipse.Style>
-                                <Style TargetType="Ellipse">
-                                    <Setter Property="Fill" Value="{DynamicResource DangerBrush}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding FfmpegOk}" Value="True">
-                                            <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Ellipse.Style>
-                        </Ellipse>
-                        <TextBlock Grid.Column="1" Text="{Binding FfmpegText}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}"
-                                   Margin="10,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding FfmpegText}" />
-                        <Button Grid.Column="2" Content="在线下载与缓存" Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="12"
-                                Command="{Binding OnlineEntryCommand}" ToolTip="在线下载队列、yt-dlp 与缓存" />
-                        <Button Grid.Column="3" Content="刷新列表" Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="12"
-                                Margin="6,0,0,0" Command="{Binding RefreshCommand}" ToolTip="重新读取任务列表与状态" />
-                        <Button Grid.Column="4" Content="重新检测" Style="{StaticResource GhostButtonStyle}" Height="30" Padding="10,0" FontSize="12"
-                                Margin="6,0,0,0" Command="{Binding RefreshFfmpegCommand}" />
-                    </Grid>
-                </Border>
-
-                <TextBlock Margin="2,12,0,0" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                           Text="提示：任务按最近操作时间排序；「继续处理」只恢复该任务进度，不重新下载，也不覆盖已导出文件。" />
             </StackPanel>
         </Grid>
     </ScrollViewer>

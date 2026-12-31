@@ -430,10 +430,10 @@ public sealed class CutViewModel : ObservableObject
         get
         {
             bool i = _inPointMs.HasValue, o = _outPointMs.HasValue;
-            if (i && o) return $"区间已就绪 · 按 Enter 加入列表（{_outPointMs!.Value - _inPointMs!.Value} 毫秒）";
-            if (i) return "已设入点 · 播放到结束位置后按 O 设置出点";
+            if (i && o) return $"区间已就绪 · Enter 加入列表（{_outPointMs!.Value - _inPointMs!.Value} 毫秒）";
+            if (i) return "已设入点 · 按 O 设出点";
             if (o) return "只有出点无效 · 请按 I 设置入点";
-            return "按 I 设入点，O 设出点，Enter 直接加入列表";
+            return "";
         }
     }
 
@@ -958,9 +958,9 @@ public sealed class CutViewModel : ObservableObject
             }
 
             if (start > 500)
-                SetStatus($"已从上次位置 {TimeFormatter.Format(start)} 继续 · Space 播放/暂停 · I 入点 · O 出点 · Enter 加入列表", StatusTone.Info);
+                SetStatus($"已从上次位置 {TimeFormatter.Format(start)} 继续", StatusTone.Info);
             else
-                SetStatus("Space 播放/暂停 · I 入点 · O 出点 · Enter 加入列表 · Esc 取消标记", StatusTone.Info);
+                SetStatus("", StatusTone.Info);
         }
         finally
         {
@@ -993,7 +993,7 @@ public sealed class CutViewModel : ObservableObject
         if (!_active) return;
         IsPlaying = false;
         if (DurationMs > 0) SetCurrentTime(DurationMs);
-        SetStatus("播放结束 · Space 从头重播，或拖动时间轴 / 按 ← 逐帧回看", StatusTone.Info);
+        SetStatus("播放结束", StatusTone.Info);
         PersistProgress();
     }
 

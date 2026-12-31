@@ -64,7 +64,7 @@ public sealed class MainViewModel : ObservableObject
     public string PageTitle => IsCutPage ? "粗剪工作台" : (IsOnlinePage ? "在线视频" : (Home.IsLocalScope ? "本地视频" : "我的处理任务"));
     public string PageSubtitle => IsCutPage
         ? (Cut.CurrentVideo is null ? "粗剪" : Cut.CurrentVideo.FileName)
-        : (IsOnlinePage ? "粘贴链接 → 选模式（视频 / 仅音频）→ 解析 → 下载 → 进入粗剪流程"
+        : (IsOnlinePage ? "在线下载与缓存"
             : (Home.IsLocalScope ? "本地文件夹任务" : "把看视频的时间留给判断"));
 
     public bool IsBusy
@@ -177,7 +177,7 @@ public sealed class MainViewModel : ObservableObject
     {
         if (IsDrawerOpen) return;
         IReadOnlyList<TagPreset> presets = await _repo.GetPresetsAsync();
-        var vm = new SettingsViewModel(Settings, _ffmpegTools, _ytdlp, _dialogs, presets, _paths.RootDirectory);
+        var vm = new SettingsViewModel(Settings, _ffmpegTools, _ytdlp, _dialogs, presets, _paths.RootDirectory, OpenOnlineCacheFromSettings);
         vm.CloseRequested += async ok =>
         {
             try
@@ -216,6 +216,20 @@ public sealed class MainViewModel : ObservableObject
         DrawerMode = AppDrawerMode.None;
         SettingsDrawerViewModel = null;
         TagsDrawerViewModel = null;
+    }
+
+    /// <summary>设置里的「在线下载与缓存」入口：关闭设置抽屉并打开在线下载队列 / 缓存管理页。</summary>
+    private async void OpenOnlineCacheFromSettings()
+    {
+        try
+        {
+            CloseDrawer();
+            await NavigateOnlineAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "打开在线下载与缓存失败");
+        }
     }
 
     public bool IsHomeNavActive => ReferenceEquals(CurrentPage, Home) && Home.IsAllScope;
@@ -1028,7 +1042,7 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             IReadOnlyList<TagPreset> presets = await _repo.GetPresetsAsync();
-            var vm = new SettingsViewModel(Settings, _ffmpegTools, _ytdlp, _dialogs, presets, _paths.RootDirectory);
+            var vm = new SettingsViewModel(Settings, _ffmpegTools, _ytdlp, _dialogs, presets, _paths.RootDirectory, OpenOnlineCacheFromSettings);
             if (!_dialogs.ShowSettings(vm)) return;
             await ApplySettingsAsync(vm);
         }
