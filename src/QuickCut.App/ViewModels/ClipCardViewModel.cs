@@ -112,6 +112,21 @@ public sealed class VideoRowViewModel : ObservableObject
     public string StatusText => Video.StatusDisplayText;
     public Brush StatusBrush => BrushHelper.ForVideoStatus(Video.ResultKind == VideoResultKind.None ? Video.Status : VideoStatus.Completed);
 
+    /// <summary>粗剪状态（已粗剪 / 未粗剪）：点过「保留 / 放弃」才叫已粗剪。</summary>
+    public string TrimStatusText => Video.TrimStatusText;
+    public Brush TrimStatusBrush => BrushHelper.ForVideoStatus(Video.IsTrimFinished ? VideoStatus.Completed : VideoStatus.Pending);
+    /// <summary>原片段处理结果（保留 / 放弃 / 未选）。</summary>
+    public string OriginalStatusText => Video.OriginalHandlingText;
+    public Brush OriginalStatusBrush => Video.ResultKind switch
+    {
+        VideoResultKind.FullSaved => BrushHelper.ForVideoStatus(VideoStatus.Completed),
+        VideoResultKind.Trimmed => Resource("AccentHoverBrush", "#9E7DFA"),
+        _ => BrushHelper.ForVideoStatus(VideoStatus.Pending)
+    };
+    public string DurationText => Video.DurationMs > 0 ? TimeFormatter.FormatCompact(Video.DurationMs) : "--:--";
+    private static Brush Resource(string key, string fallback) =>
+        System.Windows.Application.Current?.TryFindResource(key) as Brush ?? new SolidColorBrush((Color)ColorConverter.ConvertFromString(fallback));
+
     public bool IsCurrent
     {
         get => _isCurrent;
@@ -147,6 +162,10 @@ public sealed class VideoRowViewModel : ObservableObject
         OnPropertyChanged(nameof(ResultKind));
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(StatusBrush));
+        OnPropertyChanged(nameof(TrimStatusText));
+        OnPropertyChanged(nameof(TrimStatusBrush));
+        OnPropertyChanged(nameof(OriginalStatusText));
+        OnPropertyChanged(nameof(OriginalStatusBrush));
         OnPropertyChanged(nameof(MetaText));
         OnPropertyChanged(nameof(FileName));
         OnPropertyChanged(nameof(ClipCountText));

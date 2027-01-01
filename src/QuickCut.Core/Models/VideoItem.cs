@@ -52,12 +52,19 @@ public sealed class VideoItem
     public bool IsCompleted => Status == VideoStatus.Completed && ResultKind != VideoResultKind.None;
     /// <summary>持久化在任务记录中的结果标记：trimmed / full_saved / none。</summary>
     public string ResultKey => ResultKind.ToKey();
-    public string StatusDisplayText => ResultKind switch
+    /// <summary>粗剪完成状态：只要点过「保留 / 放弃」并全部导出成功即为已粗剪；没点过就是未粗剪。</summary>
+    public bool IsTrimFinished => Status == VideoStatus.Completed && ResultKind != VideoResultKind.None;
+    public string TrimStatusText => IsTrimFinished ? "已粗剪" : "未粗剪";
+    /// <summary>原片段处理结果：保留 / 放弃 / 尚未选择。</summary>
+    public string OriginalHandlingText => ResultKind switch
     {
-        VideoResultKind.Trimmed => "已处理 · 放弃原片段 (trimmed)",
-        VideoResultKind.FullSaved => "已处理 · 保留原片段 (full_saved)",
-        _ => Status.ToDisplayText()
+        VideoResultKind.FullSaved => "原片段：保留",
+        VideoResultKind.Trimmed => "原片段：放弃",
+        _ => "原片段：未选"
     };
+    public string StatusDisplayText => IsTrimFinished
+        ? (ResultKind == VideoResultKind.FullSaved ? "已粗剪 · 原片段保留 (full_saved)" : "已粗剪 · 原片段放弃 (trimmed)")
+        : Status.ToDisplayText();
 }
 
 public sealed class ClipItem

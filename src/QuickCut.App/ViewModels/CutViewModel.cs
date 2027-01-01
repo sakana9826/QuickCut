@@ -1596,14 +1596,7 @@ public sealed class CutViewModel : ObservableObject
         }
 
         _pendingKeepOriginal = keepOriginal;
-        if (!keepOriginal && _clips.Count == 0)
-        {
-            string msg = "还没有筛选出任何片段：放弃原片段不会导出任何内容。请先按 I / O 标记片段，或点「保留」把原视频保存到「_处理后」。";
-            ShowToastNow("✗ " + msg, true);
-            SetStatus(msg, StatusTone.Warning);
-            return;
-        }
-
+        // 放弃原片段始终允许：没有筛选片段时原视频留在原文件夹、新文件夹不产生任何文件，同样算粗剪完成
         await RunCompletionAsync(_clips.OrderBy(c => c.Number).ToList(), keepOriginal);
     }
 
@@ -1658,6 +1651,16 @@ public sealed class CutViewModel : ObservableObject
             .Where(c => targetIds.Contains(c.Id) && c.ExportStatus != ClipExportStatus.Exported)
             .OrderBy(c => c.Number)
             .ToList();
+
+        // 放弃原片段且没有待导出的片段（没有 IO 片段，或筛选片段此前已全部导出）：无需弹出导出遮罩，直接标记粗剪完成
+        bool allClipsReady = _clips.All(c =>
+            c.ExportStatus == ClipExportStatus.Exported &&
+            !string.IsNullOrWhiteSpace(c.ExportedPath) && File.Exists(c.ExportedPath));
+        if (!keepOriginal && exportTargets.Count == 0 && allClipsReady)
+        {
+            await FinalizeCompletionAsync(source, keepOriginal: false, fullResult: null, adjustedCount: 0);
+            return;
+        }
 
         if (_playback.IsPlaying) _playback.Pause();
         _autoAdvanceTimer.Stop();
@@ -1835,15 +1838,26 @@ public sealed class CutViewModel : ObservableObject
         }
 
         // ---------- 情形 3：必要导出全部成功 → 才标记完成 ----------
-        int exportedTotal = _clips.Count(c => c.ExportStatus == ClipExportStatus.Exported);
+        await FinalizeCompletionAsync(source, keepOriginal, fullResult, adjusted.Count);
+    }
+
+    /// <summary>所有必要导出都成功并落盘后写入完成状态：保留 → full_saved；放弃 → trimmed，然后自动进入下一个视频。</summary>
+    private async Task FinalizeCompletionAsync(VideoItem source, bool keepOriginal, FullVideoExportResult? fullResult, int adjustedCount)
+    {
+        int exportedTotal = _clips.Count(c =>
+            c.ExportStatus == ClipExportStatus.Exported &&
+            !string.IsNullOrWhiteSpace(c.ExportedPath) && File.Exists(c.ExportedPath));
+
         source.Status = VideoStatus.Completed;
         source.ResultKind = keepOriginal ? VideoResultKind.FullSaved : VideoResultKind.Trimmed;
         source.OutputFilePath = keepOriginal
-            ? fullResult!.OutputPath
-            : (_clips.OrderBy(c => c.Number).FirstOrDefault()?.ExportedPath ?? outputDir);
+            ? fullResult?.OutputPath
+            : _clips.OrderBy(c => c.Number)
+                .FirstOrDefault(c => c.ExportStatus == ClipExportStatus.Exported && !string.IsNullOrWhiteSpace(c.ExportedPath))?.ExportedPath;
         source.CompletedAt = DateTimeOffset.Now;
         source.ErrorMessage = null;
-        try { await _repo.UpdateVideoAsync(source); } catch (Exception ex) { Log.Warning(ex, "保存视频状态失败"); }
+        source.UpdatedAt = DateTimeOffset.Now;
+        try { await _repo.UpdateVideoAsync(source); } catch (Exception ex) { Log.Warning(ex, "保存视频完成状态失败"); }
         _currentRow?.Refresh();
         RaiseCurrentVideoProps();
         await RefreshTaskStatsAsync();
@@ -1854,13 +1868,15 @@ public sealed class CutViewModel : ObservableObject
             summary = exportedTotal > 0
                 ? $"已保留原片段：完整视频 + {exportedTotal} 个筛选片段全部成功导出到「_处理后」· 标记 full_saved"
                 : $"已保留原片段：完整视频已成功导出到「_处理后」· 标记 full_saved";
-            if (fullResult!.FileNameAdjusted) summary += $"（原视频重名，已另存为 {fullResult.FinalFileName}）";
+            if (fullResult?.FileNameAdjusted == true) summary += $"（原视频重名，已另存为 {fullResult.FinalFileName}）";
         }
         else
         {
-            summary = $"已放弃原片段：{exportedTotal} 个筛选片段全部成功导出到「_处理后」· 标记 trimmed";
+            summary = exportedTotal > 0
+                ? $"已放弃原片段：{exportedTotal} 个筛选片段全部成功导出到「_处理后」· 标记 trimmed"
+                : "已放弃原片段：未筛选片段，未导出任何文件（原视频留在原文件夹）· 标记 trimmed";
         }
-        if (adjusted.Count > 0) summary += $" · {adjusted.Count} 个因重名自动改名";
+        if (adjustedCount > 0) summary += $" · {adjustedCount} 个因重名自动改名";
 
         bool hasNext = GetNextRow() is not null || NextVideoProvider is not null;
         if (hasNext)

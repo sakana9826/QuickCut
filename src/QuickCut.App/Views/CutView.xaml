@@ -98,9 +98,11 @@
                                     <StackPanel Grid.Column="1" Margin="2,0,6,0">
                                         <TextBlock Text="{Binding FileName}" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}"
                                                    TextTrimming="CharacterEllipsis" ToolTip="{Binding FileName}" />
-                                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-                                            <Ellipse Width="6" Height="6" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
-                                            <TextBlock Text="{Binding MetaText}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="5,0,0,0" />
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                            <Ellipse Width="6" Height="6" Fill="{Binding TrimStatusBrush}" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding TrimStatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding TrimStatusBrush}" Margin="4,0,0,0" VerticalAlignment="Center" />
+                                            <TextBlock Text="·" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="5,0,5,0" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding OriginalStatusText}" FontSize="11" Foreground="{Binding OriginalStatusBrush}" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </StackPanel>
                                     <Border Grid.Column="2" Style="{StaticResource PillBorderStyle}" Padding="6,1" VerticalAlignment="Center"
@@ -451,23 +453,28 @@
                                ToolTip="{Binding StatusMessage}" />
                 </StackPanel>
 
-                <!-- 右下角：原片段处理（保留 / 放弃）；原文件夹始终保持原样 -->
-                <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
-                    <TextBlock Text="原片段" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Right" Margin="0,0,0,4" />
-                    <StackPanel Orientation="Horizontal">
-                        <Button Style="{StaticResource PrimaryButtonStyle}" Height="40" Padding="16,0" Command="{Binding KeepOriginalCommand}"
-                                ToolTip="保留原片段：完整原视频 + 已筛选片段一起导出到「_处理后」；全部成功后才标记完成（full_saved）">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
-                                <TextBlock Text="保留" Margin="7,0,0,0" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource SecondaryButtonStyle}" Height="40" Padding="16,0" Margin="8,0,0,0" Command="{Binding DropOriginalCommand}"
-                                ToolTip="放弃原片段：只把已筛选片段导出到「_处理后」，原视频留在原文件夹；全部成功后才标记完成（trimmed）">
-                            <TextBlock Text="放弃" VerticalAlignment="Center" />
-                        </Button>
+                <!-- 右下角：原片段处理（保留 / 放弃）整块带边框；原文件夹始终保持原样 -->
+                <Border Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right"
+                        Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1"
+                        CornerRadius="12" Padding="12,7,12,9">
+                    <StackPanel>
+                        <TextBlock Text="原片段" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                                   HorizontalAlignment="Center" Margin="0,0,0,6" />
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource PrimaryButtonStyle}" Height="36" Padding="18,0" Command="{Binding KeepOriginalCommand}"
+                                    ToolTip="保留原片段：完整原视频 + 已筛选片段一起导出到「_处理后」，原视频留在原文件夹；全部成功后才标记粗剪完成（full_saved）">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
+                                    <TextBlock Text="保留" Margin="7,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="18,0" Margin="8,0,0,0" Command="{Binding DropOriginalCommand}"
+                                    ToolTip="放弃原片段：原视频不放进「_处理后」（留在原文件夹），只把已筛选片段导出进去；没有筛选片段时不产生任何文件，同样标记粗剪完成（trimmed）">
+                                <TextBlock Text="放弃" VerticalAlignment="Center" />
+                            </Button>
+                        </StackPanel>
                     </StackPanel>
-                </StackPanel>
+                </Border>
             </Grid>
         </Border>
 

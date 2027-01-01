@@ -1106,20 +1106,17 @@ public sealed class AutomationRunner
         advanced = await WaitUntilAsync(() => cut.CurrentVideo is not null && cut.CurrentVideo.FileName == "4_无音轨.mp4" && !cut.IsLoadingVideo, 12000, "自动进入 4_无音轨.mp4");
         Check(advanced, "视频 3 完成后自动进入 4_无音轨.mp4");
 
-        // ---------- 视频 4（无音轨）：无片段时「放弃」被阻止；点「保留」完整保留原视频（full_saved）→ 自动下一个 ----------
+        // ---------- 视频 4（无音轨）：无筛选片段点「放弃」→ 原视频留在原文件夹、新文件夹不产生文件，仍标记粗剪完成（trimmed）→ 自动下一个 ----------
         await Task.Delay(500);
+        int beforeCount4 = Directory.GetFiles(outputDir).Length;
         await FireAsync(() => cut.DropOriginalCommand.Execute(null));
-        await Task.Delay(350);
-        Check(cut.Videos[3].Status != VideoStatus.Completed && cut.Videos[3].ResultKind == VideoResultKind.None,
-            "没有筛选片段时点「放弃原片段」被阻止，视频保持未完成");
-        await FireAsync(() => cut.KeepOriginalCommand.Execute(null));
-        bool kept4 = await WaitUntilAsync(() => cut.Videos[3].Status == VideoStatus.Completed && !cut.IsExporting, 20000, "无片段点保留原片段后标记完成");
-        Check(kept4 && cut.Videos[3].ResultKind == VideoResultKind.FullSaved, "无片段保留原片段 → 标记 full_saved");
-        string keptFile4 = Path.Combine(outputDir, "4_无音轨.mp4");
-        Check(File.Exists(keptFile4) && new FileInfo(keptFile4).Length > 10_000, "原视频已完整复制到输出文件夹：" + Path.GetFileName(keptFile4));
-        await ShotAsync("21_keep_full_toast");
+        bool dropped4 = await WaitUntilAsync(() => cut.Videos[3].Status == VideoStatus.Completed && !cut.IsExporting, 10000, "无片段点放弃后标记粗剪完成");
+        Check(dropped4 && cut.Videos[3].ResultKind == VideoResultKind.Trimmed, "无筛选片段点放弃 → 标记 trimmed（粗剪完成）");
+        Check(Directory.GetFiles(outputDir).Length == beforeCount4, "放弃且无筛选片段时新文件夹不产生任何文件");
+        Check(File.Exists(Path.Combine(mediaDir, "4_无音轨.mp4")), "原视频仍留在原文件夹原位");
+        await ShotAsync("21_drop_no_clips_toast");
         advanced = await WaitUntilAsync(() => cut.CurrentVideo is not null && cut.CurrentVideo.FileName == "5_变帧率.mp4" && !cut.IsLoadingVideo, 12000, "自动进入 5_变帧率.mp4");
-        Check(advanced, "保留原片段后自动进入下一个 5_变帧率.mp4");
+        Check(advanced, "放弃原片段后自动进入下一个 5_变帧率.mp4");
 
         // ---------- 视频 5（VFR 变帧率）：逐帧 + 导出后全部完成 ----------
         await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 300, 8000, "视频 5 自动播放");

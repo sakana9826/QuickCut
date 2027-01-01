@@ -141,6 +141,40 @@ public class FileManagementPolicyTests
     }
 
     [Fact]
+    public async Task Rescan_DropOriginalWithoutClips_StaysCompleted_WithNoOutput()
+    {
+        await using var ws = await TestWorkspace.CreateAsync();
+        var service = new LocalTaskService(ws.Repo, ws.Scanner);
+        string input = Path.Combine(ws.Root, "素材D");
+        Directory.CreateDirectory(input);
+        string a = Path.Combine(input, "a.mp4");
+        await File.WriteAllTextAsync(a, "data");
+        var task = await service.EnsureTaskAsync(input, false);
+        var sync = await service.SyncTaskAsync(task);
+        var v = Assert.Single(sync.Videos);
+
+        // 没有筛选片段时点「放弃」：原视频留在原文件夹，_处理后 为空，仍算粗剪完成（trimmed）
+        v.Status = VideoStatus.Completed;
+        v.ResultKind = VideoResultKind.Trimmed;
+        v.OutputFilePath = null;
+        v.CompletedAt = DateTimeOffset.Now;
+        await ws.Repo.UpdateVideoAsync(v);
+        Assert.Empty(Directory.GetFiles(task.OutputDirectory));
+
+        var rescan = await service.SyncTaskAsync(await ws.Repo.GetTaskAsync(task.Id) ?? task);
+        var after = Assert.Single(rescan.Videos);
+        Assert.Equal(VideoStatus.Completed, after.Status);
+        Assert.Equal(VideoResultKind.Trimmed, after.ResultKind);
+        Assert.True(after.IsCompleted);
+        Assert.True(after.IsTrimFinished);
+        Assert.Equal("已粗剪", after.TrimStatusText);
+        Assert.Equal("原片段：放弃", after.OriginalHandlingText);
+        Assert.Equal(ProjectTaskStatus.Completed, rescan.Task.Status);
+        Assert.True(File.Exists(a));
+        Assert.Empty(Directory.GetFiles(task.OutputDirectory));
+    }
+
+    [Fact]
     public async Task Rescan_FullSavedWithMissingClip_InvalidatesCompletion()
     {
         await using var ws = await TestWorkspace.CreateAsync();

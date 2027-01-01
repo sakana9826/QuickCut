@@ -248,9 +248,9 @@ public sealed class LocalTaskService
 
         bool clipsMissing = false;
         var clips = await _repo.GetClipsAsync(video.Id, ct);
+        // 放弃原片段（trimmed）允许没有任何筛选片段：此时新文件夹没有输出，视频依然算粗剪完成
         if (video.ResultKind == VideoResultKind.Trimmed || (video.ResultKind == VideoResultKind.FullSaved && clips.Count > 0))
         {
-            clipsMissing = clips.Count == 0;
             foreach (var clip in clips)
             {
                 if (clip.ExportStatus == ClipExportStatus.Exported &&
