@@ -10,7 +10,7 @@
     <RootNamespace>QuickCut.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\quickcut.ico</ApplicationIcon>
-    <Version>1.5.0</Version>
+    <Version>1.5.1</Version>
     <Product>QuickCut</Product>
     <Description>QuickCut · 视频粗剪工具</Description>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>

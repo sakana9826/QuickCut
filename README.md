@@ -7,7 +7,7 @@
 
 QuickCut 是一个 Windows 桌面端的**视频粗剪 + 批量导出**工具：它不做好莱坞式的多轨剪辑，只专注于一件事——把长视频/旅拍素材快速浏览一遍，用快捷键标出要保留的片段，选好标签，然后一键把片段以 **FFmpeg Stream Copy（不重新编码）** 的方式批量导出成规范命名的独立文件。
 
-当前版本：**1.5.0**（引入 **WPF UI（Fluent）全面换皮**：主窗口与设置 / 标签管理 / 新建任务 / 片段确认等弹窗统一为 Win11 Fluent 风格 `FluentWindow` + 系统标题栏，按钮、输入框、下拉框、复选框、列表、滚动条、提示与右键菜单全部交给 WPF UI 控件样式；配色改为 Fluent 中性灰层次并保留紫色主色 `#8B5CF6`，语义色改用 Microsoft Fluent 语义色；保留原有布局与全部功能逻辑）
+当前版本：**1.5.1**（修复 v1.5.0 换皮后的两处细节：ToolTip 显式使用中文字体、覆盖为 Fluent 样式，不再出现方块乱码；按钮点击后不再出现焦点边框；其余同 1.5.0——引入 **WPF UI（Fluent）全面换皮**：主窗口与设置 / 标签管理 / 新建任务 / 片段确认等弹窗统一为 Win11 Fluent 风格 `FluentWindow` + 系统标题栏，按钮、输入框、下拉框、复选框、列表、滚动条、提示与右键菜单全部交给 WPF UI 控件样式；配色改为 Fluent 中性灰层次并保留紫色主色 `#8B5CF6`，语义色改用 Microsoft Fluent 语义色；保留原有布局与全部功能逻辑）
 
 > **下载安装包**：到 [Releases 页面](https://github.com/sakana9826/QuickCut/releases/latest) 下载 `QuickCut-win-x64.zip`，解压后双击 `QuickCut.exe` 即可（自包含，无需安装 .NET）。
 > 固定下载链接：`https://github.com/sakana9826/QuickCut/releases/download/latest/QuickCut-win-x64.zip`
