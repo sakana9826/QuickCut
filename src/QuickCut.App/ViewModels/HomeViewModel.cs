@@ -253,7 +253,8 @@ public sealed class HomeViewModel : ObservableObject
         string suggested = !item.IsOnline && !string.IsNullOrWhiteSpace(item.Subtitle)
             ? PathSafety.BuildProcessedDirectory(item.Subtitle)
             : "";
-        if (string.IsNullOrWhiteSpace(suggested)) suggested = _owner.Settings.DefaultOutputDirectory;
+        if (string.IsNullOrWhiteSpace(suggested) && !string.IsNullOrWhiteSpace(InputDirectory))
+            suggested = PathSafety.BuildProcessedDirectory(InputDirectory);
         string? picked = _dialogs.PickFolder("选择输出文件夹（所有输出文件统一输出到这里）", suggested);
         if (string.IsNullOrWhiteSpace(picked)) return;
         string outDir = PathSafety.NormalizeDirectory(picked!);
@@ -395,10 +396,10 @@ public sealed class HomeViewModel : ObservableObject
     {
         var project = await _repo.GetProjectAsync();
         var settings = _owner.Settings;
-        InputDirectory = !string.IsNullOrWhiteSpace(project.InputDirectory) ? project.InputDirectory : settings.DefaultInputDirectory;
+        InputDirectory = project.InputDirectory ?? "";
         OutputDirectory = !string.IsNullOrWhiteSpace(InputDirectory)
             ? PathSafety.BuildProcessedDirectory(InputDirectory)
-            : settings.DefaultOutputDirectory;
+            : "";
         _recursive = settings.RecursiveScan;
         OnPropertyChanged(nameof(Recursive));
 

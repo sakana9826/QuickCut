@@ -1,9 +1,9 @@
+using System.IO;
+
 namespace QuickCut.Core.Models;
 
 public sealed class AppSettings
 {
-    public string DefaultInputDirectory { get; set; } = "";
-    public string DefaultOutputDirectory { get; set; } = "";
     public bool RecursiveScan { get; set; }
     public string? DefaultTagPresetId { get; set; }
     public double DefaultPlaybackSpeed { get; set; } = 1.0;
@@ -20,7 +20,7 @@ public sealed class AppSettings
     public int CacheMaxSizeMb { get; set; } = 2048;
     /// <summary>yt-dlp 可执行文件路径（留空 = 自动查找：用户数据目录 → 随包 tools\yt-dlp → PATH）。</summary>
     public string YtDlpPath { get; set; } = "";
-    /// <summary>从哪个浏览器读取 Cookie（留空 = 不使用）：edge / chrome / firefox / brave。</summary>
+    /// <summary>从哪个浏览器读取 Cookie（留空 = 不使用）：edge / chrome / firefox / brave / quickcut-chrome。</summary>
     public string CookieBrowser { get; set; } = "";
     /// <summary>Netscape 格式的 Cookie 文件路径（留空 = 不使用）。</summary>
     public string CookieFile { get; set; } = "";
@@ -37,8 +37,6 @@ public sealed class AppSettings
 
     public AppSettings Clone() => new()
     {
-        DefaultInputDirectory = DefaultInputDirectory,
-        DefaultOutputDirectory = DefaultOutputDirectory,
         RecursiveScan = RecursiveScan,
         DefaultTagPresetId = DefaultTagPresetId,
         DefaultPlaybackSpeed = DefaultPlaybackSpeed,
@@ -61,19 +59,36 @@ public sealed class AppSettings
 
 public static class CookieBrowsers
 {
+    /// <summary>QuickCut 独立 Chrome 配置：非默认 user-data-dir 不启用 App-Bound Encryption，Cookie 可用 v10 DPAPI 解密。</summary>
+    public const string QuickCutChrome = "quickcut-chrome";
+
     public static readonly IReadOnlyList<(string Id, string Title)> All = new[]
     {
         ("", "不使用浏览器 Cookie"),
         ("edge", "Microsoft Edge"),
         ("chrome", "Google Chrome"),
         ("firefox", "Mozilla Firefox"),
-        ("brave", "Brave")
+        ("brave", "Brave"),
+        (QuickCutChrome, "QuickCut 专用 Chrome（登录窗口）")
     };
 
     public static string Normalize(string? id)
     {
         var key = (id ?? "").Trim().ToLowerInvariant();
         return All.Any(b => b.Id == key) ? key : "";
+    }
+
+    /// <summary>QuickCut 专用 Chrome 的用户数据目录（与日常 Chrome 完全隔离）。</summary>
+    public static string QuickCutChromeProfileDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "QuickCut", "BrowserCookieProfile");
+
+    /// <summary>传给 yt-dlp --cookies-from-browser 的浏览器规格（chrome:&lt;profile&gt;\Default）。</summary>
+    public static string QuickCutChromeBrowserSpec => "chrome:" + Path.Combine(QuickCutChromeProfileDirectory, "Default");
+
+    public static string ResolveYtDlpSpec(string? id)
+    {
+        var key = Normalize(id);
+        return key == QuickCutChrome ? QuickCutChromeBrowserSpec : key;
     }
 }
 

@@ -570,6 +570,16 @@ public sealed class CutViewModel : ObservableObject
         _settings = settings;
         _project = project;
         _videos = videos.ToList();
+        // 「已粗剪 / 未粗剪」按是否剪出过片段判定，与「原片段保留 / 放弃」决定相互独立
+        try
+        {
+            var countByVideo = (await _repo.GetAllClipsAsync())
+                .GroupBy(c => c.VideoId, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+            foreach (var video in _videos)
+                video.ClipCount = countByVideo.TryGetValue(video.Id, out var n) ? n : 0;
+        }
+        catch (Exception ex) { Log.Warning(ex, "统计视频片段数失败"); }
         _active = true;
         _autoAdvanceTimer.Stop();
         _toastTimer.Stop();
@@ -704,7 +714,10 @@ public sealed class CutViewModel : ObservableObject
     {
         Videos.Clear();
         for (int i = 0; i < _videos.Count; i++)
-            Videos.Add(new VideoRowViewModel(_videos[i], i));
+        {
+            var row = new VideoRowViewModel(_videos[i], i) { ClipCount = _videos[i].ClipCount };
+            Videos.Add(row);
+        }
         if (_currentRow is not null)
         {
             var match = Videos.FirstOrDefault(r => r.Video.Id == _currentRow.Video.Id);
@@ -778,6 +791,9 @@ public sealed class CutViewModel : ObservableObject
                 _clips = new List<ClipItem>();
             }
             if (gen != _openGeneration) return;
+            video.ClipCount = _clips.Count;
+            row.ClipCount = _clips.Count;
+            row.Refresh();
             RebuildClipCards();
             ApplyMarks(video.InPointMs, video.OutPointMs);
             RaiseCurrentVideoProps();
@@ -1137,17 +1153,16 @@ public sealed class CutViewModel : ObservableObject
     {
         if (!EnsurePlayable()) return;
         long t = Math.Clamp(CurrentTimeMs, 0, Math.Max(0, DurationMs > 0 ? DurationMs - 1 : 0));
-        bool clearedOut = false;
-        long? newOut = _outPointMs;
-        if (newOut.HasValue && newOut.Value <= t)
-        {
-            newOut = null;
-            clearedOut = true;
-        }
+        bool neverSetOut = !_outPointMs.HasValue;
+        long? newOut = ClipRangeValidator.ResolveAutoOutPoint(_outPointMs, t, DurationMs);
+        bool autoOut = neverSetOut && newOut.HasValue;
+        bool clearedOut = !autoOut && newOut.HasValue && newOut.Value <= t;
+        if (clearedOut) newOut = null;
         ApplyMarks(t, newOut);
         string msg = $"已设置入点 {TimeFormatter.Format(t)}";
         if (clearedOut) msg += "（原出点不晚于新入点，已一并清除）";
-        if (newOut.HasValue) msg += $" · 区间 {TimeFormatter.FormatDurationText(newOut.Value - t)} · 按 Enter 加入列表";
+        if (autoOut) msg += $"（出点自动放在结尾 {TimeFormatter.Format(newOut!.Value)}） · 区间 {TimeFormatter.FormatDurationText(newOut.Value - t)} · 按 Enter 加入列表";
+        else if (newOut.HasValue) msg += $" · 区间 {TimeFormatter.FormatDurationText(newOut.Value - t)} · 按 Enter 加入列表";
         else msg += " · 按 O 设置出点";
         SetStatus(msg, clearedOut ? StatusTone.Warning : StatusTone.Success);
         PersistMarks();
@@ -1159,7 +1174,16 @@ public sealed class CutViewModel : ObservableObject
         long t = Math.Clamp(CurrentTimeMs, 0, Math.Max(0, DurationMs));
         if (!_inPointMs.HasValue)
         {
-            SetStatus("还没有入点：先按 I 标记起点，再按 O 标记终点。", StatusTone.Warning);
+            // 这条时间线从未设过 I / O：先按 O 时入点自动放到最前面
+            long? autoIn = ClipRangeValidator.ResolveAutoInPoint(null, t);
+            if (!autoIn.HasValue)
+            {
+                SetStatus("出点必须在开头之后：请先向后定位再按 O。", StatusTone.Warning);
+                return;
+            }
+            ApplyMarks(autoIn.Value, t);
+            SetStatus($"已设置出点 {TimeFormatter.Format(t)}（入点自动放在开头 {TimeFormatter.Format(0)}）· 区间 {TimeFormatter.FormatDurationText(t)} · 按 Enter 加入列表", StatusTone.Success);
+            PersistMarks();
             return;
         }
         long inMs = _inPointMs.Value;
@@ -1276,6 +1300,8 @@ public sealed class CutViewModel : ObservableObject
         Log.Debug("[Cut] 片段 #{Number} 已直接加入待导出列表", number);
 
         _clips.Add(clip);
+        video.ClipCount = _clips.Count;
+        if (_currentRow is not null) { _currentRow.ClipCount = _clips.Count; _currentRow.Refresh(); }
         var card = new ClipCardViewModel(clip);
         InsertCardSorted(card);
         RaiseClipProps();
@@ -1451,6 +1477,11 @@ public sealed class CutViewModel : ObservableObject
             return;
         }
         _clips.RemoveAll(c => c.Id == card.Id);
+        if (_current is not null)
+        {
+            _current.ClipCount = _clips.Count;
+            if (_currentRow is not null) { _currentRow.ClipCount = _clips.Count; _currentRow.Refresh(); }
+        }
         Clips.Remove(card);
         if (!string.IsNullOrEmpty(card.Clip.ThumbnailPath))
         {

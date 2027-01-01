@@ -39,7 +39,7 @@ public class TaskExportServiceTests
         Assert.True(reloaded.IsTrimFinished);
         Assert.True(reloaded.IsWaitingExport);
         Assert.False(reloaded.IsCompleted);
-        Assert.Equal("已粗剪", reloaded.TrimStatusText);
+        Assert.Equal("未粗剪", reloaded.TrimStatusText); // 无剪出片段 → 未粗剪，与原片段决定独立
         Assert.Equal("原片段：放弃", reloaded.OriginalHandlingText);
         Assert.False(Directory.Exists(expectedOut));
         Assert.Equal("raw", await File.ReadAllTextAsync(a));

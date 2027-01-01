@@ -35,4 +35,12 @@ public static class ClipRangeValidator
 
         return new(true, ClipRangeError.None, "");
     }
+
+    /// <summary>先按 I 且这条时间线还没有出点时，出点自动放在视频最后。</summary>
+    public static long? ResolveAutoOutPoint(long? existingOutMs, long inMs, long durationMs)
+        => existingOutMs ?? (durationMs > inMs ? durationMs : null);
+
+    /// <summary>先按 O 且这条时间线还没有入点时，入点自动放在最前面（0）。</summary>
+    public static long? ResolveAutoInPoint(long? existingInMs, long outMs)
+        => existingInMs ?? (outMs > 0 ? 0L : null);
 }

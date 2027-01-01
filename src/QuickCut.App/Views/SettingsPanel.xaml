@@ -15,35 +15,6 @@
             <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="22,16,22,6">
                 <StackPanel>
 
-                    <!-- 默认文件夹 -->
-                    <TextBlock Text="默认文件夹" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,8" />
-                    <Border Style="{StaticResource CardBorderStyle}" Padding="16,14" Margin="0,0,0,16" Background="{DynamicResource SurfaceBrush}">
-                        <StackPanel>
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="96" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="默认输入" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBox Grid.Column="1" Height="36" Text="{Binding InputDirectory, UpdateSourceTrigger=PropertyChanged}" ToolTip="首页预填的输入文件夹" />
-                                <Button Grid.Column="2" Content="浏览…" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
-                                        Command="{Binding BrowseInputCommand}" />
-                            </Grid>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="96" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="默认输出" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBox Grid.Column="1" Height="36" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}" ToolTip="首页预填的输出文件夹" />
-                                <Button Grid.Column="2" Content="浏览…" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
-                                        Command="{Binding BrowseOutputCommand}" />
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
                     <!-- 扫描与播放 -->
                     <TextBlock Text="扫描与播放" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,8" />
                     <Border Style="{StaticResource CardBorderStyle}" Padding="16,14" Margin="0,0,0,16" Background="{DynamicResource SurfaceBrush}">
@@ -191,7 +162,12 @@
                                 <Button Grid.Column="2" Content="从浏览器获取 Cookie" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
                                         Command="{Binding FetchCookieCommand}"
                                         ToolTip="读取所选浏览器的 Cookie；未选择浏览器时自动探测本机浏览器" />
+                                <Button Grid.Column="3" Content="打开登录窗口" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0" FontSize="12.5" Margin="8,0,0,0" HorizontalAlignment="Left"
+                                        Command="{Binding OpenCookieLoginWindowCommand}"
+                                        ToolTip="打开 QuickCut 专用 Chrome，登录 YouTube / B站后关闭窗口，即可一键获取 Cookie" />
                             </Grid>
+                            <TextBlock Text="新版 Chrome / Edge 启用了 App-Bound Encryption，无法直接读取日常浏览器的 Cookie；点「打开登录窗口」在独立 Chrome 登录一次后即可长期一键获取。"
+                                       FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="108,0,0,10" />
                             <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="108" />

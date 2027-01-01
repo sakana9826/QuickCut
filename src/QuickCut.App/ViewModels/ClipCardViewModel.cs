@@ -112,9 +112,9 @@ public sealed class VideoRowViewModel : ObservableObject
     public string StatusText => Video.StatusDisplayText;
     public Brush StatusBrush => BrushHelper.ForVideoStatus(Video.ResultKind == VideoResultKind.None ? Video.Status : VideoStatus.Completed);
 
-    /// <summary>粗剪状态（已粗剪 / 未粗剪）：点过「保留 / 放弃」才叫已粗剪。</summary>
+    /// <summary>粗剪状态（已粗剪 / 未粗剪）：剪出过片段才叫已粗剪。</summary>
     public string TrimStatusText => Video.TrimStatusText;
-    public Brush TrimStatusBrush => BrushHelper.ForVideoStatus(Video.IsTrimFinished ? VideoStatus.Completed : VideoStatus.Pending);
+    public Brush TrimStatusBrush => BrushHelper.ForVideoStatus(Video.HasCutClips ? VideoStatus.Completed : VideoStatus.Pending);
     /// <summary>原片段处理结果（保留 / 放弃 / 未选）。</summary>
     public string OriginalStatusText => Video.OriginalHandlingText;
     public Brush OriginalStatusBrush => Video.ResultKind switch

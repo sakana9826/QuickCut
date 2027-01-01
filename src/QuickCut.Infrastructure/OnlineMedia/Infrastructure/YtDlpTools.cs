@@ -1,5 +1,6 @@
 using System.Net.Http;
 using System.Text.RegularExpressions;
+using QuickCut.Core.Models;
 using QuickCut.Core.OnlineMedia;
 using QuickCut.Core.OnlineMedia.Services;
 using Serilog;
@@ -180,10 +181,11 @@ public sealed partial class YtDlpTools : IYtDlpTools
 
         try
         {
+            var spec = CookieBrowsers.ResolveYtDlpSpec(key);
             // 用一个非法协议的地址触发 yt-dlp 加载浏览器 Cookie，但不发起任何网络请求
             var args = new[]
             {
-                "--cookies-from-browser", key,
+                "--cookies-from-browser", spec,
                 "--simulate", "--skip-download", "--no-warnings",
                 "invalid://quickcut-cookie-probe"
             };
@@ -215,12 +217,13 @@ public sealed partial class YtDlpTools : IYtDlpTools
 
     private static string DescribeCookieError(string text)
     {
+        const string abeHint = "浏览器正在独占 Cookie 数据库或启用了 App-Bound Encryption（新版 Chrome / Edge 无法直接读取）；请点「打开登录窗口」用 QuickCut 专用 Chrome 登录 YouTube / B站一次，或手动导出 cookies.txt";
         if (text.Contains("Could not copy", StringComparison.OrdinalIgnoreCase) && text.Contains("cookie database", StringComparison.OrdinalIgnoreCase))
-            return "无法读取浏览器 Cookie 数据库（请先关闭浏览器后重试）";
+            return abeHint;
         if (text.Contains("could not find", StringComparison.OrdinalIgnoreCase) && text.Contains("cookies database", StringComparison.OrdinalIgnoreCase))
             return "未找到该浏览器的 Cookie（可能未安装或尚未登录）";
         if (text.Contains("decrypt", StringComparison.OrdinalIgnoreCase))
-            return "无法解密浏览器 Cookie（请确认当前 Windows 用户与浏览器一致）";
+            return "无法解密浏览器 Cookie（" + abeHint + "）";
         if (text.Contains("PermissionError", StringComparison.OrdinalIgnoreCase) || text.Contains("Permission denied", StringComparison.OrdinalIgnoreCase))
             return "无权读取浏览器 Cookie（请先关闭浏览器后重试）";
         var errorLine = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)

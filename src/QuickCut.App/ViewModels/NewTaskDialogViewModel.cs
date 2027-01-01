@@ -58,9 +58,7 @@ public sealed class NewTaskDialogViewModel : ObservableObject
         _scanner = scanner;
         _resolver = resolver;
 
-        _inputDirectory = !string.IsNullOrWhiteSpace(owner.Home.InputDirectory)
-            ? owner.Home.InputDirectory
-            : owner.Settings.DefaultInputDirectory;
+        _inputDirectory = owner.Home.InputDirectory ?? "";
         _recursive = owner.Settings.RecursiveScan;
 
         var fmt = AudioFormats.Normalize(owner.Settings.AudioFormat);

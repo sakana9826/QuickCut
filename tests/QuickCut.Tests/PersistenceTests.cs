@@ -141,7 +141,6 @@ public class PersistenceTests
 
             var settings = new AppSettings
             {
-                DefaultInputDirectory = inputDir, DefaultOutputDirectory = outputDir,
                 RecursiveScan = true, DefaultPlaybackSpeed = 1.5, AutoSave = false, Theme = ThemeNames.Midnight,
                 FfmpegPath = @"C:\ffmpeg\bin\ffmpeg.exe", FfprobePath = @"C:\ffmpeg\bin\ffprobe.exe",
                 LastSelectedTagIds = new List<string> { tagId1, tagId2 }

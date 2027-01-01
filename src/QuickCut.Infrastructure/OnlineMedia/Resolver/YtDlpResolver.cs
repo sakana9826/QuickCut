@@ -359,7 +359,7 @@ public sealed class YtDlpResolver : IOnlineMediaResolver
     private List<string> BuildCookieArgs()
     {
         var args = new List<string>();
-        var browser = CookieBrowsers.Normalize(_options.CookieBrowser);
+        var browser = CookieBrowsers.ResolveYtDlpSpec(_options.CookieBrowser);
         if (browser.Length > 0)
         {
             args.Add("--cookies-from-browser");

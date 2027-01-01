@@ -773,6 +773,7 @@ public sealed class AutomationRunner
     {
         var home = _vm.Home;
         var cut = _vm.Cut;
+        int baselineClips = home.ClipCount; // 兼容数据库中已有的历史片段
         string mediaDir = Path.GetFullPath(Environment.GetEnvironmentVariable("QUICKCUT_TEST_MEDIA") ?? Path.Combine(AppContext.BaseDirectory, "testdata"));
         string outputDir = Path.Combine(_outDir, "output");
         if (Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
@@ -838,12 +839,21 @@ public sealed class AutomationRunner
         await Task.Delay(300);
         Check(Math.Abs(cut.CurrentTimeMs - j0) <= 45, $"Shift+← 快退 1 秒（回到 {cut.CurrentTimeMs}，期望约 {j0}）");
 
-        // 无入点按 O 应被拒绝
+        // 从未设过 I / O：先按 O 自动把入点补到开头 0
         Key(VK_O);
         await Task.Delay(220);
-        Check(cut.OutPointMs is null && cut.StatusMessage.Contains("入点"), "没有入点时按 O 被拒绝并提示：" + cut.StatusMessage);
+        Check(cut.InPointMs == 0 && cut.OutPointMs.HasValue && cut.StatusMessage.Contains("入点自动"),
+            "无入点时按 O 自动把入点补到开头：" + cut.StatusMessage);
 
         // Esc 在没有标记时安全
+        Key(VK_ESCAPE);
+        await Task.Delay(150);
+
+        // 从未设过 I / O：先按 I 自动把出点补到结尾（总时长）
+        Key(VK_I);
+        await Task.Delay(220);
+        Check(cut.InPointMs.HasValue && cut.OutPointMs == cut.DurationMs && cut.StatusMessage.Contains("出点自动"),
+            "无出点时按 I 自动把出点补到结尾：" + cut.StatusMessage);
         Key(VK_ESCAPE);
         await Task.Delay(150);
 
@@ -1141,7 +1151,7 @@ public sealed class AutomationRunner
         Check(File.Exists(Path.Combine(mediaDir, "1_重庆旅游.mp4")) && File.Exists(Path.Combine(mediaDir, "10_夜景素材.mkv")),
             "所有原视频仍留在原文件夹");
         await Task.Delay(700);
-        Check(home.ClipCount == 6, $"已确认片段总数 = {home.ClipCount}（期望 6）");
+        Check(home.ClipCount == baselineClips + 6, $"本次新增已确认片段 = {home.ClipCount - baselineClips}（总数 {home.ClipCount}，基线 {baselineClips}，期望新增 6）");
         await ShotAsync("25_home_completed");
 
         // ---------- 设置：主题切换 Midnight + 恢复 Dark ----------
@@ -1706,6 +1716,8 @@ public sealed class AutomationRunner
             Check(done2, "选择 Google Chrome 后获取结果：" + svm.CookieMessage);
             Check(svm.SelectedCookieBrowserIndex == 2, "明确选择的浏览器不会被自动改成其它浏览器（仍为 Google Chrome）");
             Check(svm.CookieMessage.Contains("Google Chrome"), "获取结果只针对所选的 Google Chrome");
+            Check(svm.CookieBrowserOptions.Any(o => o.Id == CookieBrowsers.QuickCutChrome), "提供「QuickCut 专用 Chrome（登录窗口）」选项");
+            Check(drawerButtons.Any(b => (b.Content?.ToString() ?? "").Contains("打开登录窗口")), "设置抽屉包含「打开登录窗口」按钮");
             var sv = FindVisualChild<ScrollViewer>(_window.DrawerPanel);
             if (sv is not null) { sv.ScrollToEnd(); await Task.Delay(350); }
             await ShotAsync("uiv133_01_cookie_fetch");
@@ -1730,7 +1742,7 @@ public sealed class AutomationRunner
         if (cutView is null) return;
         string cutText = CollectText(cutView);
         Check(!cutText.Contains("放弃当前视频"), "粗剪页已去掉「放弃当前视频」按钮");
-        Check(cutText.Contains("删除视频"), "粗剪页保留「删除视频」按钮");
+        Check(!cutText.Contains("删除视频"), "粗剪页已去掉「删除视频」按钮（原文件夹只读）");
         Check(FindVisualChild<SmoothProgressBar>(cutView) is not null, "粗剪页使用平滑进度条（SmoothProgressBar）");
         Check(FindVisualChild<ProgressBar>(cutView) is null, "粗剪页不再使用普通 ProgressBar");
         await ShotAsync("uiv133_02_cut_no_abandon");

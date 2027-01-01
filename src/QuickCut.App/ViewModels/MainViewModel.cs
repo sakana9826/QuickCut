@@ -385,8 +385,6 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             Settings.RecursiveScan = Home.Recursive;
-            Settings.DefaultInputDirectory = input;
-            Settings.DefaultOutputDirectory = output;
             try { await _settingsService.SaveAsync(Settings); }
             catch (Exception ex) { Log.Warning(ex, "保存设置失败"); }
 
@@ -725,7 +723,6 @@ public sealed class MainViewModel : ObservableObject
         Home.IsBusy = true;
         try
         {
-            Settings.DefaultInputDirectory = input;
             Settings.RecursiveScan = recursive;
             try { await _settingsService.SaveAsync(Settings); }
             catch (Exception ex) { Log.Warning(ex, "保存设置失败"); }

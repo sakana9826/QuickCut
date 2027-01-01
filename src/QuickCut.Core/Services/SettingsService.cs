@@ -53,8 +53,6 @@ public sealed class SettingsService : ISettingsService
 
     public static void Normalize(AppSettings s)
     {
-        s.DefaultInputDirectory = PathSafety.NormalizeDirectory(s.DefaultInputDirectory ?? "");
-        s.DefaultOutputDirectory = PathSafety.NormalizeDirectory(s.DefaultOutputDirectory ?? "");
         s.Theme = ThemeNames.Normalize(s.Theme);
         s.DefaultPlaybackSpeed = PlaybackSpeeds.Normalize(s.DefaultPlaybackSpeed);
         s.FfmpegPath = (s.FfmpegPath ?? "").Trim().Trim('"');

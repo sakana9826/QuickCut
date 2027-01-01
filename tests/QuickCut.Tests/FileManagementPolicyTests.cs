@@ -180,7 +180,7 @@ public class FileManagementPolicyTests
         Assert.Equal(VideoResultKind.Trimmed, after.ResultKind);
         Assert.True(after.IsCompleted);
         Assert.True(after.IsTrimFinished);
-        Assert.Equal("已粗剪", after.TrimStatusText);
+        Assert.Equal("未粗剪", after.TrimStatusText); // 无剪出片段 → 未粗剪，与原片段决定独立
         Assert.Equal("原片段：放弃", after.OriginalHandlingText);
         Assert.Equal(ProjectTaskStatus.Completed, rescan.Task.Status);
         Assert.True(File.Exists(a));
@@ -290,6 +290,55 @@ public class FileManagementPolicyTests
 
         var missing = await service.ExportFullAsync(new VideoItem { Id = "v3", FilePath = Path.Combine(input, "nothere.mp4") }, Path.Combine(ws.Root, "out"));
         Assert.False(missing.Success);
+    }
+
+    [Fact]
+    public void TrimStatus_DependsOnClips_NotOnOriginalDecision()
+    {
+        var video = new VideoItem();
+        Assert.Equal("未粗剪", video.TrimStatusText);
+        Assert.False(video.HasCutClips);
+
+        // 点了保留/放弃但没有剪出片段，依然是「未粗剪」
+        video.ResultKind = VideoResultKind.FullSaved;
+        Assert.True(video.IsTrimFinished);
+        Assert.Equal("未粗剪", video.TrimStatusText);
+        Assert.Equal("原片段：保留", video.OriginalHandlingText);
+
+        // 剪出一个片段后即为「已粗剪」，与保留/放弃决定无关
+        video.ClipCount = 1;
+        Assert.True(video.HasCutClips);
+        Assert.Equal("已粗剪", video.TrimStatusText);
+        video.ResultKind = VideoResultKind.Trimmed;
+        Assert.Equal("已粗剪", video.TrimStatusText);
+        Assert.Equal("原片段：放弃", video.OriginalHandlingText);
+    }
+
+    [Fact]
+    public void AutoInOut_DefaultsToStartAndEnd_WhenNeverMarked()
+    {
+        // 先按 O：入点自动放在最前面（0）
+        Assert.Equal(0L, ClipRangeValidator.ResolveAutoInPoint(null, 6000));
+        Assert.True(ClipRangeValidator.Validate(ClipRangeValidator.ResolveAutoInPoint(null, 6000), 6000, 30000).IsValid);
+        Assert.Null(ClipRangeValidator.ResolveAutoInPoint(null, 0));
+        Assert.Equal(3000L, ClipRangeValidator.ResolveAutoInPoint(3000, 6000));
+
+        // 先按 I：出点自动放在最后（总时长）
+        Assert.Equal(30000L, ClipRangeValidator.ResolveAutoOutPoint(null, 4000, 30000));
+        Assert.True(ClipRangeValidator.Validate(4000, ClipRangeValidator.ResolveAutoOutPoint(null, 4000, 30000), 30000).IsValid);
+        Assert.Null(ClipRangeValidator.ResolveAutoOutPoint(null, 30000, 30000));
+        Assert.Equal(9000L, ClipRangeValidator.ResolveAutoOutPoint(9000, 4000, 30000));
+    }
+
+    [Fact]
+    public void CookieBrowsers_QuickCutChrome_ResolvesToIsolatedProfile()
+    {
+        Assert.Equal(CookieBrowsers.QuickCutChrome, CookieBrowsers.Normalize("quickcut-chrome"));
+        var spec = CookieBrowsers.ResolveYtDlpSpec(CookieBrowsers.QuickCutChrome);
+        Assert.StartsWith("chrome:", spec);
+        Assert.EndsWith(Path.Combine("BrowserCookieProfile", "Default"), spec);
+        Assert.Equal("chrome", CookieBrowsers.ResolveYtDlpSpec("chrome"));
+        Assert.Equal("", CookieBrowsers.ResolveYtDlpSpec(""));
     }
 
     private static string Sha256(string path)

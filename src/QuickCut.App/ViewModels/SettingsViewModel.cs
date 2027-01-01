@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using QuickCut.App.Infrastructure;
 using QuickCut.App.Services;
@@ -37,7 +38,7 @@ public sealed class AudioFormatOption
     public override string ToString() => Label;
 }
 
-/// <summary>设置窗口（第一阶段）：默认目录、递归、默认标签预设、默认速度、自动保存、主题、FFmpeg 路径与检测。</summary>
+/// <summary>设置窗口：递归、默认标签预设、默认速度、自动保存、主题、FFmpeg 路径与检测、在线视频与 Cookie。</summary>
 public sealed class SettingsViewModel : ObservableObject
 {
     private readonly AppSettings _original;
@@ -58,8 +59,6 @@ public sealed class SettingsViewModel : ObservableObject
     public ObservableCollection<CookieBrowserOption> CookieBrowserOptions { get; } = new();
     public ObservableCollection<AudioFormatOption> AudioFormatOptions { get; } = new();
 
-    public string InputDirectory { get; set; } = "";
-    public string OutputDirectory { get; set; } = "";
     public bool Recursive { get; set; }
     public bool AutoSave { get; set; }
     public bool SkipConfirmDialogs { get; set; }
@@ -125,14 +124,13 @@ public sealed class SettingsViewModel : ObservableObject
 
     public string DataDirectoryHint { get; }
 
-    public RelayCommand BrowseInputCommand { get; }
-    public RelayCommand BrowseOutputCommand { get; }
     public RelayCommand BrowseFfmpegCommand { get; }
     public RelayCommand BrowseFfprobeCommand { get; }
     public RelayCommand BrowseOnlineOutputCommand { get; }
     public RelayCommand BrowseCookieFileCommand { get; }
     public RelayCommand BrowseYtDlpCommand { get; }
     public RelayCommand ClearCookieCommand { get; }
+    public RelayCommand OpenCookieLoginWindowCommand { get; }
     public AsyncRelayCommand FetchCookieCommand { get; }
     public AsyncRelayCommand DetectCommand { get; }
     public RelayCommand SaveCommand { get; }
@@ -151,8 +149,6 @@ public sealed class SettingsViewModel : ObservableObject
         OpenOnlineCacheCommand = new RelayCommand(() => _openOnlineCache?.Invoke());
         DataDirectoryHint = "数据目录：" + dataDirectory;
 
-        InputDirectory = current.DefaultInputDirectory;
-        OutputDirectory = current.DefaultOutputDirectory;
         Recursive = current.RecursiveScan;
         AutoSave = current.AutoSave;
         SkipConfirmDialogs = current.SkipConfirmDialogs;
@@ -188,14 +184,13 @@ public sealed class SettingsViewModel : ObservableObject
             AudioFormatOptions.Add(new AudioFormatOption { Id = id, Label = title });
         SelectedAudioFormatIndex = Math.Max(0, AudioFormatOptions.ToList().FindIndex(o => o.Id == AudioFormats.Normalize(current.AudioFormat)));
 
-        BrowseInputCommand = new RelayCommand(BrowseInput);
-        BrowseOutputCommand = new RelayCommand(BrowseOutput);
         BrowseFfmpegCommand = new RelayCommand(() => BrowseExe(true));
         BrowseFfprobeCommand = new RelayCommand(() => BrowseExe(false));
         BrowseOnlineOutputCommand = new RelayCommand(BrowseOnlineOutput);
         BrowseCookieFileCommand = new RelayCommand(BrowseCookieFile);
         BrowseYtDlpCommand = new RelayCommand(BrowseYtDlp);
         ClearCookieCommand = new RelayCommand(ClearCookie);
+        OpenCookieLoginWindowCommand = new RelayCommand(OpenCookieLoginWindow);
         FetchCookieCommand = new AsyncRelayCommand(FetchCookieAsync, () => !IsFetchingCookie);
         DetectCommand = new AsyncRelayCommand(DetectAsync);
         SaveCommand = new RelayCommand(Save);
@@ -204,18 +199,6 @@ public sealed class SettingsViewModel : ObservableObject
         // 打开时先显示当前生效的工具状态
         DetectMessage = $"当前使用：FFmpeg = {tools.FfmpegPath} · FFprobe = {tools.FfprobePath}";
         DetectOk = true;
-    }
-
-    private void BrowseInput()
-    {
-        var picked = _dialogs.PickFolder("选择默认输入文件夹", InputDirectory);
-        if (picked is not null) { InputDirectory = picked; OnPropertyChanged(nameof(InputDirectory)); }
-    }
-
-    private void BrowseOutput()
-    {
-        var picked = _dialogs.PickFolder("选择默认输出文件夹", OutputDirectory);
-        if (picked is not null) { OutputDirectory = picked; OnPropertyChanged(nameof(OutputDirectory)); }
     }
 
     private void BrowseExe(bool ffmpeg)
@@ -273,6 +256,56 @@ public sealed class SettingsViewModel : ObservableObject
         StatusMessage = "已清除 Cookie 配置（保存后生效）。";
     }
 
+    /// <summary>
+    /// 启动使用独立 user-data-dir 的 Chrome 登录窗口。
+    /// 非默认 profile 不启用 Chrome 127+ 的 App-Bound Encryption，Cookie 为 v10 DPAPI，yt-dlp 可直接读取；
+    /// 与用户日常 Chrome 完全隔离，不影响已有登录态。
+    /// </summary>
+    private void OpenCookieLoginWindow()
+    {
+        string? chrome = null;
+        string[] candidates =
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Google\Chrome\Application\chrome.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Google\Chrome\Application\chrome.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Google\Chrome\Application\chrome.exe")
+        };
+        foreach (var c in candidates)
+            if (File.Exists(c)) { chrome = c; break; }
+        if (chrome is null)
+        {
+            SetCookieMessage("未找到 Google Chrome，无法打开登录窗口；请手动导出 cookies.txt 后在「Cookie 文件」中选择。", false);
+            return;
+        }
+
+        try
+        {
+            var profile = CookieBrowsers.QuickCutChromeProfileDirectory;
+            Directory.CreateDirectory(profile);
+            var args = $"--user-data-dir=\"{profile}\" --no-first-run --no-default-browser-check https://www.youtube.com https://www.bilibili.com";
+            Process.Start(new ProcessStartInfo(chrome, args) { UseShellExecute = true });
+            SelectBrowser(CookieBrowsers.QuickCutChrome);
+            SetCookieMessage("已打开 QuickCut 专用 Chrome 登录窗口。请登录 YouTube / B站后关闭该窗口，再点「从浏览器获取 Cookie」。", true);
+        }
+        catch (Exception ex)
+        {
+            SetCookieMessage("打开登录窗口失败：" + ex.Message, false);
+        }
+    }
+
+    private static bool IsQuickCutChromeProfileLocked()
+    {
+        var db = Path.Combine(CookieBrowsers.QuickCutChromeProfileDirectory, "Default", "Network", "Cookies");
+        if (!File.Exists(db)) return false;
+        try
+        {
+            using var fs = new FileStream(db, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return false;
+        }
+        catch (IOException) { return true; }
+        catch (UnauthorizedAccessException) { return true; }
+    }
+
     private void SetCookieMessage(string message, bool ok)
     {
         CookieOk = ok;
@@ -300,7 +333,18 @@ public sealed class SettingsViewModel : ObservableObject
             if (selectedId.Length > 0)
             {
                 var title = TitleOf(selectedId);
+                if (selectedId == CookieBrowsers.QuickCutChrome && IsQuickCutChromeProfileLocked())
+                {
+                    SetCookieMessage("QuickCut 专用 Chrome 登录窗口还开着，请先关闭该窗口再点「从浏览器获取 Cookie」。", false);
+                    return;
+                }
                 var result = await _ytdlp.ReadBrowserCookiesAsync(selectedId, overridePath);
+                // 刚关闭专用 Chrome 登录窗口时，Windows 可能还短暂持有 Cookies 文件锁；稍等再试一次
+                if (!result.Success && selectedId == CookieBrowsers.QuickCutChrome && result.Message.Contains("独占", StringComparison.Ordinal))
+                {
+                    await Task.Delay(1200);
+                    result = await _ytdlp.ReadBrowserCookiesAsync(selectedId, overridePath);
+                }
                 if (result.ToolMissing)
                 {
                     SetCookieMessage(result.Message + "。", false);
@@ -359,7 +403,7 @@ public sealed class SettingsViewModel : ObservableObject
                 return;
             }
 
-            SetCookieMessage("未能读取浏览器 Cookie。" + (notes.Count > 0 ? string.Join("；", notes) : "请先关闭浏览器后重试，或手动选择 Cookie 文件。"), false);
+            SetCookieMessage("未能读取浏览器 Cookie。可点「打开登录窗口」用 QuickCut 专用 Chrome 登录 YouTube / B站一次后再获取，或手动选择 cookies.txt。" + (notes.Count > 0 ? " 详情：" + string.Join("；", notes) : ""), false);
         }
         catch (Exception ex)
         {
@@ -376,7 +420,7 @@ public sealed class SettingsViewModel : ObservableObject
         var installed = new List<(string Id, string Title)>();
         foreach (var (id, title) in CookieBrowsers.All)
         {
-            if (id.Length == 0) continue;
+            if (id.Length == 0 || id == CookieBrowsers.QuickCutChrome) continue;
             if (HasBrowserProfile(id)) installed.Add((id, title));
         }
         return installed;
@@ -451,28 +495,11 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
-    private void Save()
-    {
-        var input = (InputDirectory ?? "").Trim();
-        var output = (OutputDirectory ?? "").Trim();
-        if (input.Length > 0 && output.Length > 0)
-        {
-            var check = PathSafety.ValidateInputOutput(input, output);
-            if (!check.IsValid)
-            {
-                StatusIsError = true;
-                StatusMessage = check.Message;
-                return;
-            }
-        }
-        CloseRequested?.Invoke(true);
-    }
+    private void Save() => CloseRequested?.Invoke(true);
 
     public AppSettings BuildResult()
     {
         var s = _original.Clone();
-        s.DefaultInputDirectory = (InputDirectory ?? "").Trim();
-        s.DefaultOutputDirectory = (OutputDirectory ?? "").Trim();
         s.RecursiveScan = Recursive;
         s.AutoSave = AutoSave;
         s.SkipConfirmDialogs = SkipConfirmDialogs;

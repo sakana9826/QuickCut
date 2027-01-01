@@ -55,13 +55,17 @@ public sealed class VideoItem
     /// <summary>输出已落盘：当前决定（保留 / 放弃）已通过任务「确认处理」全部导出成功。</summary>
     public bool IsCompleted => Status == VideoStatus.Completed && ResultKind != VideoResultKind.None
         && ExportedResultKind == ResultKind && ExportedAt.HasValue;
-    /// <summary>已粗剪：只要点过「保留 / 放弃」并写入决定即为 true（与是否已导出无关）。</summary>
+    /// <summary>已做出原片段处理决定：点过「保留 / 放弃」并写入决定即为 true（与是否已导出无关）。</summary>
     public bool IsTrimFinished => ResultKind != VideoResultKind.None;
+    /// <summary>该视频已剪出的片段数（运行时从 clips 表统计，不落库）。</summary>
+    public int ClipCount { get; set; }
+    /// <summary>已粗剪：只要剪出过片段即为 true（与原片段「保留 / 放弃」决定相互独立）。</summary>
+    public bool HasCutClips => ClipCount > 0;
     /// <summary>持久化在任务记录中的结果标记：trimmed / full_saved / none。</summary>
     public string ResultKey => ResultKind.ToKey();
     /// <summary>已粗剪但当前决定还没有导出到输出文件夹（需要到任务列表点「确认处理」）。</summary>
     public bool IsWaitingExport => IsTrimFinished && !IsCompleted;
-    public string TrimStatusText => IsTrimFinished ? "已粗剪" : "未粗剪";
+    public string TrimStatusText => HasCutClips ? "已粗剪" : "未粗剪";
     /// <summary>原片段处理结果：保留 / 放弃 / 尚未选择。</summary>
     public string OriginalHandlingText => ResultKind switch
     {
@@ -72,7 +76,7 @@ public sealed class VideoItem
     /// <summary>导出状态文本：已导出 / 待确认处理 / 空。</summary>
     public string ExportStateText => !IsTrimFinished ? "" : (IsCompleted ? "已导出" : "待确认处理");
     public string StatusDisplayText => IsTrimFinished
-        ? $"已粗剪 · 原片段{(ResultKind == VideoResultKind.FullSaved ? "保留" : "放弃")} · {ExportStateText}"
+        ? $"原片段{(ResultKind == VideoResultKind.FullSaved ? "保留" : "放弃")} · {ExportStateText}"
         : Status.ToDisplayText();
 }
 
