@@ -312,6 +312,7 @@ public sealed class AutomationRunner
                 case "ui_v133": await RunUiV133Async(); break;
                 case "ui_v134": await RunUiV134Async(); break;
                 case "ui_v135": await RunUiV135Async(); break;
+                case "ui_v141": await RunUiV141Async(); break;
                 default: Check(false, "未知场景：" + _scenario); break;
             }
         }
@@ -1408,9 +1409,21 @@ public sealed class AutomationRunner
         Check(!Directory.Exists(outputDir), "失败时没有生成伪成功文件或目录");
 
         File.Delete(outputDir);
-        await FireAsync(() => home.ConfirmProcessCommand.Execute(home.Tasks.FirstOrDefault(c => c.CanConfirmProcess)));
-        bool retried = await WaitUntilAsync(() => !home.IsExporting && home.HasExportResult, 120000, "修复输出路径后重新确认处理");
-        Check(retried && home.ExportResultMessage.Contains("处理完成"), "重试后输出全部成功：" + home.ExportResultMessage.Replace("\n", " "));
+        // 第一次 ConfirmProcessAsync 辅助结束后已清空文件夹选择注入，这里重试前重新注入；
+        // 并等上一次「确认处理」命令完全结束（命令执行器在异步方法返回后才复位）再重试
+        DialogService.FolderPickerOverride = (_, _) => outputDir;
+        try
+        {
+            var retryCard = home.Tasks.FirstOrDefault(c => c.CanConfirmProcess);
+            await WaitUntilAsync(() => retryCard is not null && home.ConfirmProcessCommand.CanExecute(retryCard), 4000, "确认处理命令恢复可用", reportTimeout: false);
+            await FireAsync(() => home.ConfirmProcessCommand.Execute(retryCard));
+            bool retried = await WaitUntilAsync(() => !home.IsExporting && home.HasExportResult, 120000, "修复输出路径后重新确认处理");
+            Check(retried && home.ExportResultMessage.Contains("处理完成"), "重试后输出全部成功：" + home.ExportResultMessage.Replace("\n", " "));
+        }
+        finally
+        {
+            DialogService.FolderPickerOverride = null;
+        }
         Check(Directory.GetFiles(outputDir, "*.quickcut-tmp-*").Length == 0, "完成后不残留任何临时文件");
         foreach (var c in cut.Clips)
         {
@@ -1451,7 +1464,8 @@ public sealed class AutomationRunner
         Check(cut.Clips.Count == 1 && cut.Clips[0].Number == 1 && cut.Clips[0].FileName == "1_重庆旅游_001.mp4", "恢复已确认片段 #001：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
         Check(cut.Clips.Count == 1 && cut.Clips[0].Status == ClipExportStatus.NotExported, "未导出的片段保持待导出状态");
         Check(cut.InPointMs == inPoint, $"恢复崩溃前未完成的入点：{cut.InPointMs}（期望 {inPoint}）");
-        Check(cut.OutPointMs is null, "未完成的出点保持为空");
+        // v1.4.0 起先按 I 会自动把出点补到视频结尾，所以恢复后出点应等于时长（随入点一起恢复）
+        Check(cut.OutPointMs == cut.DurationMs, $"先按 I 时自动补齐的出点（视频结尾）随入点一起恢复：{cut.OutPointMs}（期望 {cut.DurationMs}）");
         Check(cut.CurrentTimeMs >= 8000 && cut.CurrentTimeMs <= posAtKill + 300, $"播放位置恢复到上次自动保存处：{cut.CurrentTimeMs}（崩溃时 {posAtKill}）");
         await WaitUntilAsync(() => cut.IsPlaying, 6000, "恢复后继续播放");
         await Task.Delay(400);
@@ -1951,5 +1965,164 @@ public sealed class AutomationRunner
         }
         Walk(root);
         return found;
+    }
+
+    private static T? FindVisualParent<T>(DependencyObject? d) where T : DependencyObject
+    {
+        while (d is not null)
+        {
+            if (d is T t) return t;
+            d = VisualTreeHelper.GetParent(d);
+        }
+        return null;
+    }
+
+    private static bool BrushColorEquals(Brush? brush, Color color) =>
+        brush is SolidColorBrush s && s.Color == color;
+
+    /// <summary>按钮所在的原片段卡片（右栏内层 3 行 Grid 的直接子 Border）。</summary>
+    private static Border? FindOriginalCardBorder(DependencyObject? d)
+    {
+        while (d is not null)
+        {
+            if (d is Border b && VisualTreeHelper.GetParent(b) is Grid g && g.ColumnDefinitions.Count == 0 && g.RowDefinitions.Count == 3)
+                return b;
+            d = VisualTreeHelper.GetParent(d);
+        }
+        return null;
+    }
+
+    // =====================================================================
+    // 场景 14：v1.4.1 粗剪页体验修复
+    //   1) 进入粗剪页后不点任何地方，「保留 / 放弃」按钮也可用（不再发灰）
+    //   2) 播放控制条居中，左侧新增播放模式（播放一次 / 单条循环 / 顺序播放）按钮
+    //   3) 「保留 / 放弃」选中态各自高亮（保留紫色带勾、放弃红色带叉）
+    //   4) 「原片段」移到右侧片段区域最底部，去掉底部整条栏；去掉中间底部的视频信息卡
+    //   5) 后台预加载后续最多 10 条视频的分析结果与波形，切换下一条更快
+    // =====================================================================
+    private async Task RunUiV141Async()
+    {
+        string srcMedia = Path.GetFullPath(Environment.GetEnvironmentVariable("QUICKCUT_TEST_MEDIA")
+            ?? Path.Combine(AppContext.BaseDirectory, "testdata"));
+        string outputDir = Path.Combine(_outDir, "output_v141");
+        if (Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
+        Directory.CreateDirectory(outputDir);
+        string source = Path.Combine(srcMedia, "1_重庆旅游.mp4");
+        if (!File.Exists(source)) { Check(false, "找不到测试素材：" + source); return; }
+
+        _vm.Home.InputDirectory = Path.GetDirectoryName(source)!;
+        _vm.Home.OutputDirectory = outputDir;
+        await _vm.StartCutAsync();
+        bool entered = await WaitUntilAsync(() => _vm.IsCutPage && _vm.Cut.CurrentVideo is not null && !_vm.Cut.IsLoadingVideo && _vm.Cut.DurationMs > 0, 25000, "进入粗剪页");
+        if (!entered) return;
+        var cut = _vm.Cut;
+        var cutView = FindVisualChild<CutView>(_window);
+        Check(cutView is not null, "找到粗剪页面");
+        if (cutView is null) return;
+
+        // 故意不注入任何点击 / 按键：等加载完成后按钮应自己恢复可用
+        await Task.Delay(500);
+        var buttons = CollectButtons(cutView);
+        Button? FindButtonByText(string text) => buttons.FirstOrDefault(b => CollectText(b).Replace("|", "").Trim().Contains(text));
+        var keepBtn = FindButtonByText("保留");
+        var dropBtn = FindButtonByText("放弃");
+        Check(keepBtn is not null && dropBtn is not null, "找到「保留」「放弃」按钮");
+        Check(cut.KeepOriginalCommand.CanExecute(null) && cut.DropOriginalCommand.CanExecute(null), "加载完成后保留/放弃命令可用");
+        Check(keepBtn?.IsEnabled == true && dropBtn?.IsEnabled == true, "进入粗剪页后无需点击，「保留 / 放弃」按钮不再发灰");
+        await ShotAsync("uiv141_01_cut_entered");
+
+        // 播放控制条：居中 + 左侧播放模式按钮
+        var playBtn = buttons.FirstOrDefault(b => ReferenceEquals(b.Command, cut.PlayPauseCommand));
+        Check(playBtn is not null, "找到播放按钮");
+        var bar = playBtn is null ? null : FindVisualParent<StackPanel>(playBtn);
+        Check(bar is not null && bar.HorizontalAlignment == HorizontalAlignment.Center, "播放控制条已居中");
+        var modeBtn = buttons.FirstOrDefault(b => ReferenceEquals(b.Command, cut.CyclePlayModeCommand));
+        Check(modeBtn is not null, "播放条上有播放模式（循环）按钮");
+        Check(bar is not null && modeBtn is not null && playBtn is not null
+              && bar.Children.IndexOf(modeBtn) >= 0 && bar.Children.IndexOf(playBtn) >= 0
+              && bar.Children.IndexOf(modeBtn) < bar.Children.IndexOf(playBtn),
+            "播放模式按钮位于播放按钮左侧");
+        Check(cut.PlayMode == PlaybackEndModes.Once && cut.PlayModeText == "播放一次", "默认播放模式为「播放一次」：" + cut.PlayModeText);
+
+        // 中间底部的视频信息卡已移除（分辨率 / 帧率 / 编码 / 第 N 个 都不再显示）
+        string cutText = CollectText(cutView);
+        Check(!string.IsNullOrEmpty(cut.VideoMetaText) && !cutText.Contains(cut.VideoMetaText), "粗剪页不再显示视频信息卡（分辨率 / 帧率 / 编码）");
+        Check(!string.IsNullOrEmpty(cut.VideoIndexText) && !cutText.Contains(cut.VideoIndexText), "粗剪页不再显示「第 N / M 个」序号");
+        Check(cutText.Contains("原片段") && cutText.Contains("保留") && cutText.Contains("放弃"), "「原片段」保留/放弃入口仍在");
+
+        // 原片段卡片在右侧片段区域最底部
+        var cardBorder = FindOriginalCardBorder(keepBtn);
+        Check(cardBorder is not null && Grid.GetRow(cardBorder) == 2, "「原片段」卡片位于右侧片段区域底部（右栏第 3 行）");
+        var rightBorder = cardBorder is null ? null : FindVisualParent<Border>(VisualTreeHelper.GetParent(cardBorder));
+        Check(rightBorder is not null && VisualTreeHelper.GetParent(rightBorder) is Grid outerGrid
+              && outerGrid.ColumnDefinitions.Count == 3 && Grid.GetColumn(rightBorder) == 2,
+            "原片段卡片位于右侧栏内部（不再占用整条底部栏）");
+
+        // 预加载：进入页面后后台分析后续视频
+        bool preloaded = await WaitUntilAsync(() => cut.PreloadedVideoCount >= 1, 20000, "后台预加载后续视频", reportTimeout: false);
+        Check(preloaded, $"后台已预加载后续视频的分析结果（{cut.PreloadedVideoCount} 条）");
+        var secondRow = cut.Videos.Count > 1 ? cut.Videos[1] : null;
+        Check(secondRow is not null && cut.IsVideoPreloaded(secondRow.Video), "下一条视频的分析结果已进入内存缓存");
+
+        // 手动点下一条：命中预加载缓存，加载很快
+        if (secondRow is not null)
+        {
+            var sw = Stopwatch.StartNew();
+            await FireAsync(() => cut.SelectedVideoRow = secondRow);
+            bool switched = await WaitUntilAsync(() => cut.CurrentVideo is not null && cut.CurrentVideo.Id == secondRow.Video.Id
+                && !cut.IsLoadingVideo && cut.DurationMs > 0, 10000, "切换到下一条视频");
+            sw.Stop();
+            Check(switched, $"点击下一条视频可正常加载（耗时 {sw.ElapsedMilliseconds} ms）");
+            Check(sw.ElapsedMilliseconds < 5000, $"已预加载的下一条视频切换很快（{sw.ElapsedMilliseconds} ms < 5000 ms）");
+        }
+        // 暂停，准备测试播放模式与保留/放弃
+        if (cut.IsPlaying)
+        {
+            await FireAsync(() => cut.PlayPauseCommand.Execute(null));
+            await WaitUntilAsync(() => !cut.IsPlaying, 3000, "暂停播放", reportTimeout: false);
+        }
+
+        // 播放模式切换：播放一次 → 单条循环 → 顺序播放 → 播放一次
+        await FireAsync(() => cut.CyclePlayModeCommand.Execute(null));
+        Check(cut.PlayMode == PlaybackEndModes.LoopOne && cut.PlayModeText == "单条循环", "点击切换到「单条循环」：" + cut.PlayModeText);
+        await FireAsync(() => cut.CyclePlayModeCommand.Execute(null));
+        Check(cut.PlayMode == PlaybackEndModes.Next && cut.PlayModeText == "顺序播放", "再点击切换到「顺序播放」：" + cut.PlayModeText);
+
+        // 顺序播放：播完当前视频后自动切到下一条
+        string currentId = cut.CurrentVideo!.Id;
+        await FireAsync(() => cut.RequestSeek(Math.Max(0, cut.DurationMs - 500)));
+        await FireAsync(() => cut.PlayPauseCommand.Execute(null));
+        bool autoNext = await WaitUntilAsync(() => cut.CurrentVideo is not null && cut.CurrentVideo.Id != currentId
+            && !cut.IsLoadingVideo && cut.DurationMs > 0, 15000, "播完自动播放下一条", reportTimeout: false);
+        Check(autoNext, "「顺序播放」模式下播完当前视频会自动播放下一条");
+        await FireAsync(() => cut.CyclePlayModeCommand.Execute(null));
+        Check(cut.PlayMode == PlaybackEndModes.Once && cut.PlayModeText == "播放一次", "再点击回到「播放一次」");
+        if (cut.IsPlaying)
+        {
+            await FireAsync(() => cut.PlayPauseCommand.Execute(null));
+            await WaitUntilAsync(() => !cut.IsPlaying, 3000, "暂停播放", reportTimeout: false);
+        }
+
+        // 保留 / 放弃选中态颜色与图标
+        var accentBrush = _window.TryFindResource("AccentBrush") as SolidColorBrush;
+        var dangerBrush = _window.TryFindResource("DangerBrush") as SolidColorBrush;
+        Check(accentBrush is not null && dangerBrush is not null, "找到主题高亮色");
+        await FireAsync(() => cut.KeepOriginalCommand.Execute(null));
+        bool keepOk = await WaitUntilAsync(() => cut.IsKeepOriginalSelected, 5000, "记录保留决定");
+        await Task.Delay(250);
+        Check(keepOk, "点击「保留」后进入选中态");
+        Check(keepBtn is not null && accentBrush is not null && BrushColorEquals(keepBtn.Background, accentBrush.Color), "「保留」选中时按钮高亮（主题紫色）");
+        Check(dropBtn is not null && dangerBrush is not null && !BrushColorEquals(dropBtn.Background, dangerBrush.Color), "未选中的「放弃」不高亮");
+        await ShotAsync("uiv141_02_keep_selected");
+
+        await FireAsync(() => cut.DropOriginalCommand.Execute(null));
+        bool dropOk = await WaitUntilAsync(() => cut.IsDropOriginalSelected, 5000, "记录放弃决定");
+        await Task.Delay(250);
+        Check(dropOk, "点击「放弃」后进入选中态");
+        Check(dropBtn is not null && dangerBrush is not null && BrushColorEquals(dropBtn.Background, dangerBrush.Color), "「放弃」选中时按钮高亮（红色）");
+        Check(keepBtn is not null && accentBrush is not null && !BrushColorEquals(keepBtn.Background, accentBrush.Color), "未选中的「保留」不再高亮");
+        Check(keepBtn is not null && CollectText(keepBtn).Contains("\uE73E") && dropBtn is not null && CollectText(dropBtn).Contains("\uE711"),
+            "「保留」带勾图标、「放弃」带叉图标");
+        await ShotAsync("uiv141_03_drop_selected");
     }
 }

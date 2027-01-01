@@ -307,9 +307,10 @@ public sealed class HomeViewModel : ObservableObject
         }
 
         ExportResultMessage = summary.Message;
-        HasExportResult = true;
         if (!summary.Success) SetError(summary.Message);
+        // 先刷新任务列表再标记「有结果」：保证结果面板出现时任务卡片状态与「确认处理」入口都已恢复可用（失败后可直接重试）
         await _owner.RefreshHomeAsync();
+        HasExportResult = true;
     }
 
     private async Task<List<VideoItem>> LoadTaskVideosAsync(TaskBoardItem item)

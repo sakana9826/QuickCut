@@ -17,6 +17,8 @@ public sealed class FfmpegWaveformService : IWaveformService
     private readonly AppPaths _paths;
     private readonly ILogger _logger;
     private readonly SemaphoreSlim _gate = new(2, 2);
+    private readonly Dictionary<string, Task<string?>> _inflight = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _inflightLock = new();
 
     public FfmpegWaveformService(IFfmpegTools tools, AppPaths paths, ILogger logger)
     {
@@ -25,26 +27,50 @@ public sealed class FfmpegWaveformService : IWaveformService
         _logger = logger;
     }
 
-    public async Task<string?> GenerateWaveformAsync(string mediaPath, CancellationToken ct = default)
+    public Task<string?> GenerateWaveformAsync(string mediaPath, CancellationToken ct = default)
     {
         try
         {
-            if (string.IsNullOrWhiteSpace(mediaPath) || !File.Exists(mediaPath)) return null;
+            if (string.IsNullOrWhiteSpace(mediaPath) || !File.Exists(mediaPath)) return Task.FromResult<string?>(null);
             var fi = new FileInfo(mediaPath);
             var dir = Path.Combine(_paths.ThumbnailDirectory, "waveforms");
             Directory.CreateDirectory(dir);
             var key = $"{fi.FullName.ToLowerInvariant()}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}|v2";
             var hash = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant()[..20];
             var output = Path.Combine(dir, "wave_" + hash + ".png");
-            if (File.Exists(output) && new FileInfo(output).Length > 0) return output;
+            if (File.Exists(output) && new FileInfo(output).Length > 0) return Task.FromResult<string?>(output);
 
+            // 同一张波形可能同时被「预加载」和「切换到该视频」请求：共用同一个生成任务，避免两个 FFmpeg 写同一个临时文件
+            lock (_inflightLock)
+            {
+                if (_inflight.TryGetValue(output, out var running)) return running;
+                var task = Task.Run(() => GenerateCoreAsync(mediaPath, output, ct));
+                _inflight[output] = task;
+                _ = task.ContinueWith(_ =>
+                {
+                    lock (_inflightLock) _inflight.Remove(output);
+                }, TaskScheduler.Default);
+                return task;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning(ex, "生成音频波形异常 {File}", mediaPath);
+            return Task.FromResult<string?>(null);
+        }
+    }
+
+    private async Task<string?> GenerateCoreAsync(string mediaPath, string output, CancellationToken ct)
+    {
+        try
+        {
             await _gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
                 if (File.Exists(output) && new FileInfo(output).Length > 0) return output;
                 var ffmpeg = _tools.FfmpegPath;
-                var temp = output + ".tmp.png";
-                try { if (File.Exists(temp)) File.Delete(temp); } catch { /* 忽略 */ }
+                // 临时文件名唯一：避免并发时互相覆盖 / 误删
+                var temp = output + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp.png";
                 var args = new[]
                 {
                     "-hide_banner", "-loglevel", "error", "-nostats", "-y",
@@ -54,7 +80,11 @@ public sealed class FfmpegWaveformService : IWaveformService
                     temp
                 };
                 var result = await ProcessRunner.RunAsync(ffmpeg, args, TimeSpan.FromSeconds(90), ct).ConfigureAwait(false);
-                if (result.Cancelled || ct.IsCancellationRequested) return null;
+                if (result.Cancelled || ct.IsCancellationRequested)
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); } catch { /* 忽略 */ }
+                    return null;
+                }
                 if (result.ExitCode != 0 || result.TimedOut || !File.Exists(temp) || new FileInfo(temp).Length <= 0)
                 {
                     _logger.Warning("生成音频波形失败 {File}: {Error}", mediaPath, result.StdErr);

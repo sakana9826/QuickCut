@@ -119,6 +119,174 @@ public sealed class CutViewModel : ObservableObject
         // 真正的输出统一留到外层任务列表点「确认处理」时一次性完成
         KeepOriginalCommand = new RelayCommand(() => _ = SetOriginalDecisionAsync(keepOriginal: true), () => _current is not null && !IsLoadingVideo);
         DropOriginalCommand = new RelayCommand(() => _ = SetOriginalDecisionAsync(keepOriginal: false), () => _current is not null && !IsLoadingVideo);
+        CyclePlayModeCommand = new RelayCommand(CyclePlayMode);
+    }
+
+    // ===== 预加载：分析结果与波形的内存缓存 =====
+    // 切视频慢主要是因为每次都要重新跑 ffprobe 扫描全部帧/关键帧包，再等 FFmpeg 解码生成波形。
+    // 进入粗剪页后后台预加载后面最多 10 条视频的分析结果与波形（波形同时写入磁盘缓存），切过去时直接命中缓存。
+    private readonly Dictionary<string, MediaAnalysis> _analysisCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Task<MediaAnalysis?>> _analysisInflight = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _analysisLock = new();
+    private readonly Dictionary<string, ImageSource> _waveformImageCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _waveformLock = new();
+    private CancellationTokenSource? _preloadCts;
+    private int _preloadedCount;
+    private const int PreloadAheadCount = 10;
+    private const int AnalysisCacheLimit = 24;
+    private const int WaveformImageCacheLimit = 16;
+
+    /// <summary>当前粗剪会话中已预加载（分析结果已缓存）的后续视频数量。</summary>
+    public int PreloadedVideoCount => Volatile.Read(ref _preloadedCount);
+
+    private static string? AnalysisCacheKey(VideoItem video)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(video.FilePath) || !File.Exists(video.FilePath)) return null;
+            var fi = new FileInfo(video.FilePath);
+            return $"{fi.FullName.ToLowerInvariant()}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
+        }
+        catch { return null; }
+    }
+
+    /// <summary>按文件路径 + 大小 + 修改时间缓存分析结果；同一视频的并发请求共用同一个任务，避免重复分析。</summary>
+    private async Task<MediaAnalysis?> AnalyzeVideoAsync(VideoItem video)
+    {
+        string? key = AnalysisCacheKey(video);
+        if (key is null) return await _analyzer.AnalyzeAsync(video.FilePath);
+        Task<MediaAnalysis?> task;
+        lock (_analysisLock)
+        {
+            if (_analysisCache.TryGetValue(key, out var cached)) return cached;
+            if (!_analysisInflight.TryGetValue(key, out task!))
+            {
+                string path = video.FilePath;
+                task = Task.Run<MediaAnalysis?>(async () =>
+                {
+                    try
+                    {
+                        var result = await _analyzer.AnalyzeAsync(path).ConfigureAwait(false);
+                        if (result is not null)
+                        {
+                            lock (_analysisLock)
+                            {
+                                if (_analysisCache.Count >= AnalysisCacheLimit) _analysisCache.Clear();
+                                _analysisCache[key] = result;
+                            }
+                        }
+                        return result;
+                    }
+                    finally
+                    {
+                        lock (_analysisLock) _analysisInflight.Remove(key);
+                    }
+                });
+                _analysisInflight[key] = task;
+            }
+        }
+        return await task;
+    }
+
+    private bool IsAnalysisCached(VideoItem video)
+    {
+        string? key = AnalysisCacheKey(video);
+        if (key is null) return false;
+        lock (_analysisLock) return _analysisCache.ContainsKey(key);
+    }
+
+    /// <summary>该视频的分析结果是否已在内存缓存中（供自动化验证预加载效果）。</summary>
+    public bool IsVideoPreloaded(VideoItem video) => IsAnalysisCached(video);
+
+    /// <summary>取消尚未开始的预加载（已开始的分析/波形仍会跑完并写入缓存，供下次命中）。</summary>
+    private void CancelPreload()
+    {
+        var old = Interlocked.Exchange(ref _preloadCts, null);
+        try { old?.Cancel(); } catch { /* 忽略 */ }
+    }
+
+    /// <summary>后台预加载当前视频之后的若干条视频：先缓存分析结果（帧表/关键帧），再生成波形。</summary>
+    private void SchedulePreload()
+    {
+        CancelPreload();
+        if (!_active || _currentRow is null) return;
+        int idx = Videos.IndexOf(_currentRow);
+        if (idx < 0) return;
+        var upcoming = Videos.Skip(idx + 1).Take(PreloadAheadCount).Select(r => r.Video).ToList();
+        if (upcoming.Count == 0) return;
+        Interlocked.Exchange(ref _preloadedCount, 0);
+        var cts = new CancellationTokenSource();
+        _preloadCts = cts;
+        var ct = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            foreach (var v in upcoming)
+            {
+                if (ct.IsCancellationRequested || !_active) break;
+                try
+                {
+                    if (string.IsNullOrWhiteSpace(v.FilePath) || !File.Exists(v.FilePath)) continue;
+                    bool cached = IsAnalysisCached(v);
+                    var analysis = await AnalyzeVideoAsync(v).ConfigureAwait(false);
+                    if (!cached && analysis is not null) Interlocked.Increment(ref _preloadedCount);
+                    if (ct.IsCancellationRequested) break;
+                    bool hasAudio = v.IsAudioOnly || !string.IsNullOrWhiteSpace(v.AudioCodec)
+                        || !string.IsNullOrWhiteSpace(analysis?.Info.AudioCodec);
+                    if (hasAudio) await _waveform.GenerateWaveformAsync(v.FilePath).ConfigureAwait(false);
+                }
+                catch (Exception ex) { Log.Debug(ex, "预加载视频失败 {File}", v.FilePath); }
+                try { await Task.Delay(120, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
+            }
+        });
+    }
+
+    // ===== 播放模式：播放一次 / 单条循环 / 顺序播放下一条 =====
+    private string _playMode = PlaybackEndModes.Once;
+    public string PlayMode => _playMode;
+    public string PlayModeText => _playMode switch
+    {
+        PlaybackEndModes.LoopOne => "单条循环",
+        PlaybackEndModes.Next => "顺序播放",
+        _ => "播放一次"
+    };
+    public string PlayModeGlyph => _playMode switch
+    {
+        PlaybackEndModes.LoopOne => "\uE8ED",
+        PlaybackEndModes.Next => "\uE8EE",
+        _ => "\uE768"
+    };
+    public string PlayModeTooltip => _playMode switch
+    {
+        PlaybackEndModes.LoopOne => "播放模式：单条循环（播完从头重播当前视频）· 点击切换",
+        PlaybackEndModes.Next => "播放模式：顺序播放（播完自动播放下一条视频）· 点击切换",
+        _ => "播放模式：播放一次（播完停止）· 点击切换"
+    };
+
+    private void CyclePlayMode()
+    {
+        _playMode = _playMode switch
+        {
+            PlaybackEndModes.Once => PlaybackEndModes.LoopOne,
+            PlaybackEndModes.LoopOne => PlaybackEndModes.Next,
+            _ => PlaybackEndModes.Once
+        };
+        OnPropertyChanged(nameof(PlayMode));
+        OnPropertyChanged(nameof(PlayModeText));
+        OnPropertyChanged(nameof(PlayModeGlyph));
+        OnPropertyChanged(nameof(PlayModeTooltip));
+        SetStatus($"播放模式：{PlayModeText}", StatusTone.Info);
+        _ = SavePlayModeAsync();
+    }
+
+    private async Task SavePlayModeAsync()
+    {
+        try
+        {
+            _settings.PlaybackEndMode = _playMode;
+            await _settingsService.SaveAsync(_settings);
+        }
+        catch (Exception ex) { Log.Debug(ex, "保存播放模式失败"); }
     }
 
     /// <summary>当前粗剪会话所属的本地文件夹任务 ID（旧版单一本地项目 / 在线会话为 null）。</summary>
@@ -187,7 +355,15 @@ public sealed class CutViewModel : ObservableObject
     public bool IsLoadingVideo
     {
         get => _isLoadingVideo;
-        private set { if (SetProperty(ref _isLoadingVideo, value)) { OnPropertyChanged(nameof(CanControl)); OnPropertyChanged(nameof(LoadingText)); } }
+        private set
+        {
+            if (!SetProperty(ref _isLoadingVideo, value)) return;
+            OnPropertyChanged(nameof(CanControl));
+            OnPropertyChanged(nameof(LoadingText));
+            // 命令的 CanExecute 依赖 CommandManager.RequerySuggested：加载状态变化后主动刷新一次，
+            // 否则「保留 / 放弃」等按钮在视频分析完成后仍保持禁用（灰色），要用户点一下界面才会恢复
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        }
     }
     public string LoadingText => IsLoadingVideo ? "正在分析视频…" : "";
 
@@ -299,6 +475,7 @@ public sealed class CutViewModel : ObservableObject
 
     private void RaiseCurrentVideoProps()
     {
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         OnPropertyChanged(nameof(HasCurrentVideo));
         OnPropertyChanged(nameof(CanControl));
         OnPropertyChanged(nameof(VideoTitle));
@@ -563,6 +740,7 @@ public sealed class CutViewModel : ObservableObject
     public AsyncRelayCommand<ClipCardViewModel> EditClipCommand { get; }
     public RelayCommand KeepOriginalCommand { get; }
     public RelayCommand DropOriginalCommand { get; }
+    public RelayCommand CyclePlayModeCommand { get; }
 
     // ===== 生命周期 =====
     public async Task LoadAsync(ProjectState project, IReadOnlyList<VideoItem> videos, AppSettings settings)
@@ -589,6 +767,12 @@ public sealed class CutViewModel : ObservableObject
         _selectedSpeedIndex = speedIndex < 0 ? 2 : speedIndex;
         OnPropertyChanged(nameof(SelectedSpeedIndex));
 
+        _playMode = PlaybackEndModes.Normalize(settings.PlaybackEndMode);
+        OnPropertyChanged(nameof(PlayMode));
+        OnPropertyChanged(nameof(PlayModeText));
+        OnPropertyChanged(nameof(PlayModeGlyph));
+        OnPropertyChanged(nameof(PlayModeTooltip));
+
         RebuildVideoRows();
 
         var target = _videos.FirstOrDefault(v => v.Id == project.CurrentVideoId)
@@ -603,6 +787,7 @@ public sealed class CutViewModel : ObservableObject
     public async Task DeactivateAsync()
     {
         _active = false;
+        CancelPreload();
         _pollTimer.Stop();
         _autoAdvanceTimer.Stop();
         _toastTimer.Stop();
@@ -656,6 +841,7 @@ public sealed class CutViewModel : ObservableObject
     public async Task ShutdownAsync()
     {
         _active = false;
+        CancelPreload();
         _pollTimer.Stop();
         _autoAdvanceTimer.Stop();
         _toastTimer.Stop();
@@ -811,7 +997,8 @@ public sealed class CutViewModel : ObservableObject
             MediaAnalysis? analysis = null;
             try
             {
-                analysis = await _analyzer.AnalyzeAsync(video.FilePath);
+                // 命中预加载缓存时直接返回，切换视频不再重新扫描整段帧表
+                analysis = await AnalyzeVideoAsync(video);
             }
             catch (Exception ex)
             {
@@ -885,26 +1072,46 @@ public sealed class CutViewModel : ObservableObject
             if (video.IsAudioOnly || !string.IsNullOrWhiteSpace(video.AudioCodec))
             {
                 string audioPath = video.FilePath;
-                _ = Task.Run(async () =>
+                // 预加载阶段已经生成过波形的话，内存缓存直接命中，切换视频时立刻显示
+                ImageSource? cachedWave = null;
+                lock (_waveformLock) _waveformImageCache.TryGetValue(audioPath, out cachedWave);
+                if (cachedWave is not null)
                 {
-                    try
+                    WaveformImage = cachedWave;
+                }
+                else
+                {
+                    _ = Task.Run(async () =>
                     {
-                        var wave = await _waveform.GenerateWaveformAsync(audioPath);
-                        if (string.IsNullOrEmpty(wave)) return;
-                        _ = _dispatcher.BeginInvoke(new Action(() =>
+                        try
                         {
-                            if (!_active || _current is null || !string.Equals(_current.FilePath, audioPath, StringComparison.OrdinalIgnoreCase)) return;
-                            WaveformImage = ImageLoader.Load(wave, 1400);
-                        }));
-                    }
-                    catch (Exception ex) { Log.Debug(ex, "加载音频波形失败"); }
-                });
+                            var wave = await _waveform.GenerateWaveformAsync(audioPath);
+                            if (string.IsNullOrEmpty(wave)) return;
+                            var image = ImageLoader.Load(wave, 1400);
+                            if (image is null) return;
+                            lock (_waveformLock)
+                            {
+                                if (_waveformImageCache.Count >= WaveformImageCacheLimit) _waveformImageCache.Clear();
+                                _waveformImageCache[audioPath] = image;
+                            }
+                            _ = _dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (!_active || _current is null || !string.Equals(_current.FilePath, audioPath, StringComparison.OrdinalIgnoreCase)) return;
+                                WaveformImage = image;
+                            }));
+                        }
+                        catch (Exception ex) { Log.Debug(ex, "加载音频波形失败"); }
+                    });
+                }
             }
 
             if (start > 500)
                 SetStatus($"已从上次位置 {TimeFormatter.Format(start)} 继续", StatusTone.Info);
             else
                 SetStatus("", StatusTone.Info);
+
+            // 后台预加载后面最多 10 条视频的分析结果与波形，点下一条时不用再等
+            SchedulePreload();
         }
         finally
         {
@@ -937,8 +1144,39 @@ public sealed class CutViewModel : ObservableObject
         if (!_active) return;
         IsPlaying = false;
         if (DurationMs > 0) SetCurrentTime(DurationMs);
-        SetStatus("播放结束", StatusTone.Info);
         PersistProgress();
+        switch (_playMode)
+        {
+            case PlaybackEndModes.LoopOne:
+                SetStatus("单条循环：从头重播", StatusTone.Info);
+                ReplayCurrent();
+                break;
+            case PlaybackEndModes.Next:
+                SetStatus("播放结束，即将播放下一条…", StatusTone.Info);
+                _autoAdvanceTimer.Stop();
+                _autoAdvanceTimer.Start();
+                break;
+            default:
+                SetStatus("播放结束", StatusTone.Info);
+                break;
+        }
+    }
+
+    /// <summary>单条循环：播完后从头重播当前视频。</summary>
+    private void ReplayCurrent()
+    {
+        if (!_active || _current is null || _loadError is not null) return;
+        if (!_playback.HasMedia) return;
+        try
+        {
+            _playback.SeekTo(0);
+            SetCurrentTime(0);
+            _playback.Play();
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "循环重播失败");
+        }
     }
 
     private void OnPollTick()
@@ -1004,6 +1242,8 @@ public sealed class CutViewModel : ObservableObject
     private Task TogglePlayAsync()
     {
         if (!EnsurePlayable()) return Task.CompletedTask;
+        // 用户手动播放/暂停时取消「顺序播放下一条」的等待，避免刚重播就被切走
+        _autoAdvanceTimer.Stop();
         if (_playback.IsPlaying)
         {
             _playback.Pause();
@@ -1061,6 +1301,7 @@ public sealed class CutViewModel : ObservableObject
     private void SeekTo(long ms, bool silent, string? label = null)
     {
         if (!EnsurePlayable()) return;
+        _autoAdvanceTimer.Stop();
         long target = Math.Clamp(ms, 0, DurationMs > 0 ? DurationMs : Math.Max(0, ms));
         _playback.SeekTo(target);
         SetCurrentTime(target);

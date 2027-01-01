@@ -34,6 +34,8 @@ public sealed class AppSettings
     public bool SidebarCollapsed { get; set; }
     /// <summary>跳过所有二次确认弹窗，直接执行对应操作（可在弹窗内单独开启「本次运行期间不再弹出」）。</summary>
     public bool SkipConfirmDialogs { get; set; }
+    /// <summary>粗剪页播完一条视频后的行为：once（播放一次，默认）/ loop-one（单条循环）/ next（顺序播放下一条）。</summary>
+    public string PlaybackEndMode { get; set; } = PlaybackEndModes.Once;
 
     public AppSettings Clone() => new()
     {
@@ -53,8 +55,31 @@ public sealed class AppSettings
         ProxyUrl = ProxyUrl,
         AudioFormat = AudioFormat,
         SidebarCollapsed = SidebarCollapsed,
-        SkipConfirmDialogs = SkipConfirmDialogs
+        SkipConfirmDialogs = SkipConfirmDialogs,
+        PlaybackEndMode = PlaybackEndMode
     };
+}
+
+/// <summary>粗剪页播完当前视频后的行为。</summary>
+public static class PlaybackEndModes
+{
+    /// <summary>播放一次：播完停止在当前画面（默认）。</summary>
+    public const string Once = "once";
+    /// <summary>单条循环：播完自动从头重播当前视频。</summary>
+    public const string LoopOne = "loop-one";
+    /// <summary>顺序播放：播完自动播放下一条视频。</summary>
+    public const string Next = "next";
+
+    public static string Normalize(string? mode)
+    {
+        var key = (mode ?? "").Trim().ToLowerInvariant();
+        return key switch
+        {
+            LoopOne => LoopOne,
+            Next => Next,
+            _ => Once
+        };
+    }
 }
 
 public static class CookieBrowsers

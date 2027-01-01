@@ -11,12 +11,7 @@
              FontFamily="Microsoft YaHei UI, Segoe UI"
              Focusable="False">
     <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
-
-        <Grid Grid.Row="0">
+        <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="272" />
                 <ColumnDefinition Width="*" />
@@ -179,9 +174,18 @@
                     </Grid>
                 </Border>
 
-                <!-- 播放控制条 -->
+                <!-- 播放控制条（居中）：播放模式 + 快退/上一帧/播放/下一帧/快进 + 倍速 -->
                 <Grid Grid.Row="2" Margin="2,12,2,0">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <Button Style="{StaticResource SecondaryButtonStyle}" Height="34" Padding="10,0" FontSize="12"
+                                Command="{Binding CyclePlayModeCommand}" ToolTip="{Binding PlayModeTooltip}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding PlayModeGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding PlayModeText}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Border Width="1" Height="22" Background="{DynamicResource BorderBrush}" Margin="10,0" VerticalAlignment="Center" />
+
                         <Button Style="{StaticResource SecondaryButtonStyle}" Width="46" Height="34" Padding="0" FontSize="12" FontWeight="SemiBold"
                                 Command="{Binding JumpBackCommand}" ToolTip="快退 1 秒（Shift + ←）" Content="−1s" />
                         <Button Style="{StaticResource TransportButtonStyle}" Margin="8,0,0,0" Command="{Binding StepBackCommand}"
@@ -205,7 +209,7 @@
                                        InPointMs="{Binding InPointMs}" OutPointMs="{Binding OutPointMs}"
                                        KeyframesMs="{Binding KeyframesMs}" Waveform="{Binding WaveformImage}" />
 
-                <!-- 时间 + 当前视频信息（原来左侧的当前视频卡片移到这里）-->
+                <!-- 时间 + 状态（当前视频信息已由左侧列表与标题展示，这里不再重复） -->
                 <StackPanel Grid.Row="4" Margin="2,8,2,0">
                     <Grid>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -218,51 +222,22 @@
                         <TextBlock Text="{Binding SelectionHint}" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11.5"
                                    Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" MaxWidth="360" />
                     </Grid>
-
-                    <Border Margin="0,8,0,0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}"
-                            BorderThickness="1" CornerRadius="12" Padding="12,9">
-                        <StackPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="{Binding VideoTitle}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
-                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding VideoTitle}" VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="1" Text="{Binding VideoIndexText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"
-                                           VerticalAlignment="Center" Margin="10,0,0,0" />
-                            </Grid>
-                            <TextBlock Text="{Binding VideoMetaText}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"
-                                       Margin="0,4,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding VideoMetaText}" />
-                            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                                <Border Style="{StaticResource PillBorderStyle}" Padding="7,2">
-                                    <TextBlock Text="{Binding VideoStatusText}" FontSize="10.5" FontWeight="SemiBold"
-                                               Foreground="{Binding VideoStatusBrush}" />
-                                </Border>
-                                <Border Style="{StaticResource PillBorderStyle}" Padding="7,2" Margin="6,0,0,0"
-                                        Background="{DynamicResource WarningSoftBrush}" BorderBrush="{DynamicResource WarningBrush}"
-                                        Visibility="{Binding IsVfr, Converter={StaticResource BoolToVis}}"
-                                        ToolTip="可变帧率（VFR）视频，按真实时间戳逐帧处理">
-                                    <TextBlock Text="VFR 变帧率" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource WarningBrush}" />
-                                </Border>
-                                <TextBlock Text="{Binding AudioModeBadge}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource InfoBrush}"
-                                           VerticalAlignment="Center" Margin="8,0,0,0" />
-                            </StackPanel>
-                            <TextBlock Text="{Binding VideoErrorText}" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" Margin="0,6,0,0"
-                                       TextWrapping="Wrap" MaxHeight="60" TextTrimming="CharacterEllipsis"
-                                       Visibility="{Binding HasVideoError, Converter={StaticResource BoolToVis}}"
-                                       ToolTip="{Binding VideoErrorText}" />
-                        </StackPanel>
-                    </Border>
+                    <TextBlock Text="{Binding VideoErrorText}" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" Margin="0,6,0,0"
+                               TextWrapping="Wrap" MaxHeight="60" TextTrimming="CharacterEllipsis"
+                               Visibility="{Binding HasVideoError, Converter={StaticResource BoolToVis}}"
+                               ToolTip="{Binding VideoErrorText}" />
+                    <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="{Binding StatusBrush}" Margin="0,6,0,0"
+                               TextTrimming="CharacterEllipsis" ToolTip="{Binding StatusMessage}" />
                 </StackPanel>
             </Grid>
 
-            <!-- ================= 右侧：待导出片段列表 ================= -->
+            <!-- ================= 右侧：待导出片段列表 + 底部原片段处理 ================= -->
             <Border Grid.Column="2" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1,0,0,0">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <StackPanel Grid.Row="0" Margin="16,14,16,8">
@@ -382,47 +357,66 @@
                         <TextBlock Text="&#xE8C6;" FontFamily="Segoe MDL2 Assets" FontSize="34" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
                         <TextBlock Text="还没有片段" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,12,0,0" HorizontalAlignment="Center" />
                     </StackPanel>
+
+                    <!-- 片段区域最底部：原片段处理（保留 / 放弃）整块带边框；只记录决定，不操作文件夹 -->
+                    <Border Grid.Row="2" Margin="12,4,12,12"
+                            Background="{DynamicResource Surface2Brush}" BorderBrush="{Binding OriginalSelectionBrush}" BorderThickness="1.5"
+                            CornerRadius="12" Padding="12,8,12,10">
+                        <StackPanel>
+                            <TextBlock Text="原片段" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                                       HorizontalAlignment="Center" Margin="0,0,0,6" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0" Height="36" Padding="14,0" Command="{Binding KeepOriginalCommand}"
+                                        ToolTip="保留原片段：只记录决定（可重复切换），输出留到任务列表「确认处理」统一生成">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
+                                            <Setter Property="Height" Value="36" />
+                                            <Setter Property="Padding" Value="14,0" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsKeepOriginalSelected}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextOnAccentBrush}" />
+                                                    <Setter Property="BorderBrush" Value="Transparent" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
+                                        <TextBlock Text="保留" Margin="7,0,0,0" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="2" Height="36" Padding="14,0" Command="{Binding DropOriginalCommand}"
+                                        ToolTip="放弃原片段：只记录决定（可重复切换），输出留到任务列表「确认处理」统一生成">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
+                                            <Setter Property="Height" Value="36" />
+                                            <Setter Property="Padding" Value="14,0" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsDropOriginalSelected}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource DangerBrush}" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextOnAccentBrush}" />
+                                                    <Setter Property="BorderBrush" Value="Transparent" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" />
+                                        <TextBlock Text="放弃" Margin="7,0,0,0" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
                 </Grid>
             </Border>
         </Grid>
-
-        <!-- ================= 底部：快捷键提示 / 状态 / 完成按钮 ================= -->
-        <Border Grid.Row="1" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
-            <Grid Margin="16,8,16,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <!-- 状态提示（基础播放操作不再提示） -->
-                <TextBlock Grid.Column="0" Text="{Binding StatusMessage}" FontSize="12.5" Foreground="{Binding StatusBrush}"
-                           TextTrimming="CharacterEllipsis" ToolTip="{Binding StatusMessage}" VerticalAlignment="Center" />
-
-                <!-- 右下角：原片段处理（保留 / 放弃）整块带边框；只记录决定，不操作文件夹 -->
-                <Border Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right"
-                        Background="{DynamicResource Surface2Brush}" BorderBrush="{Binding OriginalSelectionBrush}" BorderThickness="1.5"
-                        CornerRadius="12" Padding="12,7,12,9">
-                    <StackPanel>
-                        <TextBlock Text="原片段" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
-                                   HorizontalAlignment="Center" Margin="0,0,0,6" />
-                        <StackPanel Orientation="Horizontal">
-                            <Button Style="{StaticResource PrimaryButtonStyle}" Height="36" Padding="18,0" Command="{Binding KeepOriginalCommand}"
-                                    ToolTip="保留原片段：只记录决定（可重复切换），输出留到任务列表「确认处理」统一生成">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
-                                    <TextBlock Text="保留" Margin="7,0,0,0" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-                            <Button Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="18,0" Margin="8,0,0,0" Command="{Binding DropOriginalCommand}"
-                                    ToolTip="放弃原片段：只记录决定（可重复切换），输出留到任务列表「确认处理」统一生成">
-                                <TextBlock Text="放弃" VerticalAlignment="Center" />
-                            </Button>
-                        </StackPanel>
-                    </StackPanel>
-                </Border>
-            </Grid>
-        </Border>
 
         <!-- ================= 轻提示 Toast ================= -->
         <Border Grid.Row="0" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,14,0,0" Panel.ZIndex="30"
