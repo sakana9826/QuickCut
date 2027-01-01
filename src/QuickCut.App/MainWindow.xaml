@@ -157,26 +157,12 @@
 
                     <Grid>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <!-- Logo -->
-                        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="16,16,12,14" VerticalAlignment="Center">
-                            <Border Width="30" Height="30" CornerRadius="8" Background="{DynamicResource AccentBrush}" VerticalAlignment="Center">
-                                <TextBlock Text="&#xE8C6;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="White"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
-                            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center"
-                                        Visibility="{Binding SidebarExpanded, Converter={StaticResource BoolToVis}}">
-                                <TextBlock Text="QuickCut" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBlock Text="视频粗剪工作台" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,1,0,0" />
-                            </StackPanel>
-                        </StackPanel>
-
-                        <!-- 导航：所有任务统一管理，不再按本地 / 在线拆分成独立入口 -->
-                        <StackPanel Grid.Row="1" Margin="0,4,0,0">
+                        <!-- 导航：所有任务统一管理，不再按本地 / 在线拆分成独立入口（顶部品牌区已去掉，窗口标题栏已有 QuickCut） -->
+                        <StackPanel Grid.Row="0" Margin="0,14,0,0">
                             <Grid Margin="8,0">
                                 <Border CornerRadius="9" Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1"
                                         Visibility="{Binding IsHomeNavActive, Converter={StaticResource BoolToVis}}" />
@@ -191,7 +177,7 @@
                         </StackPanel>
 
                         <!-- 辅助功能（右侧抽屉） + 收起/展开 -->
-                        <StackPanel Grid.Row="2" Margin="0,0,0,10">
+                        <StackPanel Grid.Row="1" Margin="0,0,0,10">
                             <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="12,0,12,8" />
 
                             <Button Style="{StaticResource NavItemStyle}" Margin="8,0" Command="{Binding OpenTagManagerDrawerCommand}" ToolTip="标签管理 · 标签、颜色、排序与预设">

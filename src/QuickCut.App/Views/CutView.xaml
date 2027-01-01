@@ -112,8 +112,20 @@
                         CornerRadius="14" ClipToBounds="True">
                     <Grid>
                         <vlc:VideoView x:Name="Video" Background="Transparent" Focusable="False">
-                            <!-- 占位层：仅在无视频或无法播放时显示（LibVLCSharp 会把 Content 叠加在视频画面上方） -->
+                            <!-- 覆盖层（LibVLCSharp 会把 Content 叠加在视频画面上方） -->
                             <Grid IsHitTestVisible="False">
+                                <!-- 预览顶部参数条：分辨率 / 帧率 / 编码 / 时长 + 序号（视频模式下显示） -->
+                                <Border VerticalAlignment="Top" Background="#8C000000" Padding="14,7"
+                                        Visibility="{Binding IsAudioMode, Converter={StaticResource InverseBoolToVis}}">
+                                    <Grid>
+                                        <TextBlock Text="{Binding VideoMetaText}" FontSize="11.5" Foreground="#E6E4F0"
+                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding VideoIndexText}" HorizontalAlignment="Right" FontSize="11.5" Foreground="#B8B4CC"
+                                                   Margin="12,0,0,0" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+
+                                <!-- 占位层：仅在无视频或无法播放时显示 -->
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <StackPanel.Style>
                                         <Style TargetType="StackPanel">
@@ -174,30 +186,33 @@
                     </Grid>
                 </Border>
 
-                <!-- 播放控制条（居中）：播放模式 + 快退/上一帧/播放/下一帧/快进 + 倍速 -->
+                <!-- 播放控制条（居中）：上一帧 / 播放 / 下一帧 / 循环模式（参考播放器按钮样式）+ 快退快进 + 倍速 -->
                 <Grid Grid.Row="2" Margin="2,12,2,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
-                        <Button Style="{StaticResource SecondaryButtonStyle}" Height="34" Padding="10,0" FontSize="12"
+                        <Button Style="{StaticResource TransportButtonStyle}" Width="40" Height="40" FontSize="17"
+                                Command="{Binding StepBackCommand}" Content="&#xE892;" ToolTip="上一帧（←）" />
+                        <Button Style="{StaticResource PlayButtonStyle}" Margin="12,0" Command="{Binding PlayPauseCommand}"
+                                Content="{Binding PlayGlyph}" ToolTip="{Binding PlayTooltip}" />
+                        <Button Style="{StaticResource TransportButtonStyle}" Width="40" Height="40" FontSize="17"
+                                Command="{Binding StepForwardCommand}" Content="&#xE893;" ToolTip="下一帧（→）" />
+
+                        <!-- 循环模式：播放一次 / 单条循环 / 顺序播放下一条（点击切换并记住） -->
+                        <Button Style="{StaticResource TransportButtonStyle}" Width="40" Height="40" FontSize="17" Margin="14,0,0,0"
                                 Command="{Binding CyclePlayModeCommand}" ToolTip="{Binding PlayModeTooltip}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="{Binding PlayModeGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
-                                <TextBlock Text="{Binding PlayModeText}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding PlayModeGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding PlayModeText}" FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="11.5" FontWeight="Normal"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="5,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Border Width="1" Height="22" Background="{DynamicResource BorderBrush}" Margin="10,0" VerticalAlignment="Center" />
 
+                        <Border Width="1" Height="22" Background="{DynamicResource BorderBrush}" Margin="12,0" VerticalAlignment="Center" />
                         <Button Style="{StaticResource SecondaryButtonStyle}" Width="46" Height="34" Padding="0" FontSize="12" FontWeight="SemiBold"
                                 Command="{Binding JumpBackCommand}" ToolTip="快退 1 秒（Shift + ←）" Content="−1s" />
-                        <Button Style="{StaticResource TransportButtonStyle}" Margin="8,0,0,0" Command="{Binding StepBackCommand}"
-                                Content="&#xE76B;" ToolTip="上一帧（←）" />
-                        <Button Style="{StaticResource PlayButtonStyle}" Margin="8,0" Command="{Binding PlayPauseCommand}"
-                                Content="{Binding PlayGlyph}" ToolTip="{Binding PlayTooltip}" />
-                        <Button Style="{StaticResource TransportButtonStyle}" Command="{Binding StepForwardCommand}"
-                                Content="&#xE76C;" ToolTip="下一帧（→）" />
                         <Button Style="{StaticResource SecondaryButtonStyle}" Width="46" Height="34" Padding="0" FontSize="12" FontWeight="SemiBold"
                                 Margin="8,0,0,0" Command="{Binding JumpForwardCommand}" ToolTip="快进 1 秒（Shift + →）" Content="+1s" />
 
-                        <Border Width="1" Height="22" Background="{DynamicResource BorderBrush}" Margin="14,0" VerticalAlignment="Center" />
+                        <Border Width="1" Height="22" Background="{DynamicResource BorderBrush}" Margin="12,0" VerticalAlignment="Center" />
                         <ComboBox Width="84" Height="34" ItemsSource="{Binding SpeedLabels}" SelectedIndex="{Binding SelectedSpeedIndex, Mode=TwoWay}"
                                   ToolTip="播放速度（仅影响预览，不影响导出）" />
                     </StackPanel>
@@ -371,17 +386,18 @@
                                     <ColumnDefinition Width="8" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Button Grid.Column="0" Height="36" Padding="14,0" Command="{Binding KeepOriginalCommand}"
+                                <Button Grid.Column="0" Command="{Binding KeepOriginalCommand}"
                                         ToolTip="保留原片段：只记录决定（可重复切换），输出留到任务列表「确认处理」统一生成">
                                     <Button.Style>
-                                        <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
-                                            <Setter Property="Height" Value="36" />
-                                            <Setter Property="Padding" Value="14,0" />
+                                        <Style TargetType="Button" BasedOn="{StaticResource OriginalChoiceButtonStyle}">
+                                            <Setter Property="Background" Value="{DynamicResource SuccessSoftBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SuccessBorderBrush}" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsKeepOriginalSelected}" Value="True">
-                                                    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
-                                                    <Setter Property="Foreground" Value="{DynamicResource TextOnAccentBrush}" />
-                                                    <Setter Property="BorderBrush" Value="Transparent" />
+                                                    <Setter Property="Background" Value="{DynamicResource SuccessBrush}" />
+                                                    <Setter Property="Foreground" Value="#0B2417" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
@@ -391,17 +407,18 @@
                                         <TextBlock Text="保留" Margin="7,0,0,0" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
-                                <Button Grid.Column="2" Height="36" Padding="14,0" Command="{Binding DropOriginalCommand}"
+                                <Button Grid.Column="2" Command="{Binding DropOriginalCommand}"
                                         ToolTip="放弃原片段：只记录决定（可重复切换），输出留到任务列表「确认处理」统一生成">
                                     <Button.Style>
-                                        <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
-                                            <Setter Property="Height" Value="36" />
-                                            <Setter Property="Padding" Value="14,0" />
+                                        <Style TargetType="Button" BasedOn="{StaticResource OriginalChoiceButtonStyle}">
+                                            <Setter Property="Background" Value="{DynamicResource DangerSoftBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource DangerBorderBrush}" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsDropOriginalSelected}" Value="True">
                                                     <Setter Property="Background" Value="{DynamicResource DangerBrush}" />
-                                                    <Setter Property="Foreground" Value="{DynamicResource TextOnAccentBrush}" />
-                                                    <Setter Property="BorderBrush" Value="Transparent" />
+                                                    <Setter Property="Foreground" Value="#FFFFFF" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>

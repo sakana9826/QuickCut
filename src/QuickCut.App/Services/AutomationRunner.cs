@@ -163,6 +163,42 @@ public sealed class AutomationRunner
         Note((ok ? "SHOT  " : "SHOT-FAIL  ") + name + " [" + ScreenCapture.LastMethod + "]");
     }
 
+    /// <summary>强制走屏幕合成截图（包含 LibVLC 覆盖层独立窗口，例如预览顶部的参数条）。</summary>
+    private async Task ShotScreenAsync(string name)
+    {
+        await Task.Delay(200);
+        var path = Path.Combine(_outDir, "shots", name + ".png");
+        ScreenCapture.Activate(_window);
+        await Task.Delay(220);
+        bool ok = ScreenCapture.CaptureWindow(_window, path, preferScreen: true);
+        Note((ok ? "SHOT  " : "SHOT-FAIL  ") + name + " [" + ScreenCapture.LastMethod + "]");
+    }
+
+    private static TextBlock? FindTextBlockByText(DependencyObject root, string text)
+    {
+        if (string.IsNullOrEmpty(text)) return null;
+        if (root is TextBlock tb && tb.Text == text) return tb;
+        int n = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < n; i++)
+        {
+            var found = FindTextBlockByText(VisualTreeHelper.GetChild(root, i), text);
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    /// <summary>主窗口之外可见窗口（LibVLC 覆盖层等）里的全部文本。</summary>
+    private string CollectOtherWindowsText()
+    {
+        var sb = new StringBuilder();
+        foreach (Window w in Application.Current.Windows)
+        {
+            if (ReferenceEquals(w, _window) || !w.IsVisible) continue;
+            sb.Append(CollectText(w));
+        }
+        return sb.ToString();
+    }
+
     /// <summary>
     /// 按键的扫描码与是否为扩展键。必须和虚拟键一起给出：像箭头键若以扫描码 0 注入，系统会把它当成另一颗键，
     /// 甚至在注入方向键的瞬间把按住的 Shift 清掉（实测：Shift+→ 变成单独 →）。
@@ -313,6 +349,7 @@ public sealed class AutomationRunner
                 case "ui_v134": await RunUiV134Async(); break;
                 case "ui_v135": await RunUiV135Async(); break;
                 case "ui_v141": await RunUiV141Async(); break;
+                case "ui_v142": await RunUiV142Async(); break;
                 default: Check(false, "未知场景：" + _scenario); break;
             }
         }
@@ -2040,14 +2077,15 @@ public sealed class AutomationRunner
         Check(modeBtn is not null, "播放条上有播放模式（循环）按钮");
         Check(bar is not null && modeBtn is not null && playBtn is not null
               && bar.Children.IndexOf(modeBtn) >= 0 && bar.Children.IndexOf(playBtn) >= 0
-              && bar.Children.IndexOf(modeBtn) < bar.Children.IndexOf(playBtn),
-            "播放模式按钮位于播放按钮左侧");
+              && bar.Children.IndexOf(modeBtn) > bar.Children.IndexOf(playBtn),
+            "播放模式按钮位于播放按钮右侧（v1.4.2 播放器式布局）");
         Check(cut.PlayMode == PlaybackEndModes.Once && cut.PlayModeText == "播放一次", "默认播放模式为「播放一次」：" + cut.PlayModeText);
 
-        // 中间底部的视频信息卡已移除（分辨率 / 帧率 / 编码 / 第 N 个 都不再显示）
+        // 中间底部的视频信息卡已移除，视频参数（分辨率 / 帧率 / 编码 / 时长）与序号改为显示在预览画面顶部参数条
         string cutText = CollectText(cutView);
-        Check(!string.IsNullOrEmpty(cut.VideoMetaText) && !cutText.Contains(cut.VideoMetaText), "粗剪页不再显示视频信息卡（分辨率 / 帧率 / 编码）");
-        Check(!string.IsNullOrEmpty(cut.VideoIndexText) && !cutText.Contains(cut.VideoIndexText), "粗剪页不再显示「第 N / M 个」序号");
+        string overlayText = CollectOtherWindowsText();
+        Check(!string.IsNullOrEmpty(cut.VideoMetaText) && overlayText.Contains(cut.VideoMetaText), "预览画面顶部显示视频参数（分辨率 / 帧率 / 编码 / 时长）");
+        Check(!string.IsNullOrEmpty(cut.VideoIndexText) && overlayText.Contains(cut.VideoIndexText), "预览画面顶部显示「第 N / M 个」序号");
         Check(cutText.Contains("原片段") && cutText.Contains("保留") && cutText.Contains("放弃"), "「原片段」保留/放弃入口仍在");
 
         // 原片段卡片在右侧片段区域最底部
@@ -2103,16 +2141,20 @@ public sealed class AutomationRunner
             await WaitUntilAsync(() => !cut.IsPlaying, 3000, "暂停播放", reportTimeout: false);
         }
 
-        // 保留 / 放弃选中态颜色与图标
-        var accentBrush = _window.TryFindResource("AccentBrush") as SolidColorBrush;
+        // 保留 / 放弃选中态颜色与图标（v1.4.2：未选中也带各自语义色，选中后整块高亮）
+        var successBrush = _window.TryFindResource("SuccessBrush") as SolidColorBrush;
+        var successSoftBrush = _window.TryFindResource("SuccessSoftBrush") as SolidColorBrush;
         var dangerBrush = _window.TryFindResource("DangerBrush") as SolidColorBrush;
-        Check(accentBrush is not null && dangerBrush is not null, "找到主题高亮色");
+        var dangerSoftBrush = _window.TryFindResource("DangerSoftBrush") as SolidColorBrush;
+        Check(successBrush is not null && dangerBrush is not null && successSoftBrush is not null && dangerSoftBrush is not null, "找到主题语义色");
+        Check(keepBtn is not null && successSoftBrush is not null && BrushColorEquals(keepBtn.Background, successSoftBrush.Color), "未选中的「保留」带绿色底色（不再是无色）");
+        Check(dropBtn is not null && dangerSoftBrush is not null && BrushColorEquals(dropBtn.Background, dangerSoftBrush.Color), "未选中的「放弃」带红色底色（不再是无色）");
         await FireAsync(() => cut.KeepOriginalCommand.Execute(null));
         bool keepOk = await WaitUntilAsync(() => cut.IsKeepOriginalSelected, 5000, "记录保留决定");
         await Task.Delay(250);
         Check(keepOk, "点击「保留」后进入选中态");
-        Check(keepBtn is not null && accentBrush is not null && BrushColorEquals(keepBtn.Background, accentBrush.Color), "「保留」选中时按钮高亮（主题紫色）");
-        Check(dropBtn is not null && dangerBrush is not null && !BrushColorEquals(dropBtn.Background, dangerBrush.Color), "未选中的「放弃」不高亮");
+        Check(keepBtn is not null && successBrush is not null && BrushColorEquals(keepBtn.Background, successBrush.Color), "「保留」选中时按钮高亮（绿色）");
+        Check(dropBtn is not null && dangerSoftBrush is not null && BrushColorEquals(dropBtn.Background, dangerSoftBrush.Color), "未选中的「放弃」保持红色浅底（未选中态）");
         await ShotAsync("uiv141_02_keep_selected");
 
         await FireAsync(() => cut.DropOriginalCommand.Execute(null));
@@ -2120,9 +2162,155 @@ public sealed class AutomationRunner
         await Task.Delay(250);
         Check(dropOk, "点击「放弃」后进入选中态");
         Check(dropBtn is not null && dangerBrush is not null && BrushColorEquals(dropBtn.Background, dangerBrush.Color), "「放弃」选中时按钮高亮（红色）");
-        Check(keepBtn is not null && accentBrush is not null && !BrushColorEquals(keepBtn.Background, accentBrush.Color), "未选中的「保留」不再高亮");
+        Check(keepBtn is not null && successSoftBrush is not null && BrushColorEquals(keepBtn.Background, successSoftBrush.Color), "未选中的「保留」回到绿色浅底（未选中态）");
         Check(keepBtn is not null && CollectText(keepBtn).Contains("\uE73E") && dropBtn is not null && CollectText(dropBtn).Contains("\uE711"),
             "「保留」带勾图标、「放弃」带叉图标");
         await ShotAsync("uiv141_03_drop_selected");
+    }
+
+    // =====================================================================
+    // 场景 15：v1.4.2 细节打磨
+    //   1) 播放控制条参考播放器样式：上一帧 / 大圆播放 / 下一帧 / 循环模式，快进快退与倍速弱化在右侧
+    //   2) 「保留 / 放弃」未选中也带绿色 / 红色语义色，选中后整块高亮
+    //   3) 预览画面顶部参数条显示分辨率 / 帧率 / 编码 / 时长 + 第 N / M 个
+    //   4) 侧边栏去掉重复的品牌副标题「视频粗剪工作台」，窗口标题栏保留 QuickCut
+    // =====================================================================
+    private async Task RunUiV142Async()
+    {
+        string srcMedia = Path.GetFullPath(Environment.GetEnvironmentVariable("QUICKCUT_TEST_MEDIA")
+            ?? Path.Combine(AppContext.BaseDirectory, "testdata"));
+        string outputDir = Path.Combine(_outDir, "output_v142");
+        if (Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
+        Directory.CreateDirectory(outputDir);
+        string source = Path.Combine(srcMedia, "1_重庆旅游.mp4");
+        if (!File.Exists(source)) { Check(false, "找不到测试素材：" + source); return; }
+
+        // 侧边栏：重复的品牌区已删除，窗口标题栏仍保留 QuickCut
+        var sidebar = _window.FindName("Sidebar") as FrameworkElement;
+        Check(sidebar is not null, "找到左侧侧边栏");
+        string sidebarText = sidebar is null ? "" : CollectText(sidebar);
+        Check(!sidebarText.Contains("视频粗剪工作台"), "侧边栏不再显示重复的品牌副标题「视频粗剪工作台」");
+        Check(!sidebarText.Contains("QuickCut"), "侧边栏不再重复显示「QuickCut」（窗口标题栏已有）");
+        Check(sidebarText.Contains("全部任务") && sidebarText.Contains("标签管理") && sidebarText.Contains("设置"), "侧边栏导航入口完整（全部任务 / 标签管理 / 设置）");
+        string windowText = CollectText(_window);
+        Check(windowText.Contains("QuickCut"), "窗口标题栏仍显示 QuickCut");
+        Check(!windowText.Contains("视频粗剪工作台"), "窗口内不再出现「视频粗剪工作台」字样");
+
+        _vm.Home.InputDirectory = Path.GetDirectoryName(source)!;
+        _vm.Home.OutputDirectory = outputDir;
+        await _vm.StartCutAsync();
+        bool entered = await WaitUntilAsync(() => _vm.IsCutPage && _vm.Cut.CurrentVideo is not null && !_vm.Cut.IsLoadingVideo && _vm.Cut.DurationMs > 0, 25000, "进入粗剪页");
+        if (!entered) return;
+        var cut = _vm.Cut;
+        var cutView = FindVisualChild<CutView>(_window);
+        Check(cutView is not null, "找到粗剪页面");
+        if (cutView is null) return;
+        await Task.Delay(400);
+        var buttons = CollectButtons(cutView);
+        Button? FindButtonByText(string text) => buttons.FirstOrDefault(b => CollectText(b).Replace("|", "").Trim().Contains(text));
+        var keepBtn = FindButtonByText("保留");
+        var dropBtn = FindButtonByText("放弃");
+
+        // 1) 预览画面顶部参数条（分辨率 / 帧率 / 编码 / 时长 + 序号）
+        //    注意：VideoView 的 Content 由 LibVLCSharp 放进独立的覆盖层窗口（ForegroundWindow），
+        //    因此文本不在 CutView 的可视树里，需要到覆盖层窗口里找。
+        string cutText = CollectText(cutView);
+        Window? overlay = null;
+        TextBlock? metaTb = null;
+        TextBlock? indexTb = null;
+        foreach (Window w in Application.Current.Windows)
+        {
+            if (ReferenceEquals(w, _window) || !w.IsVisible) continue;
+            var tb = FindTextBlockByText(w, cut.VideoMetaText);
+            if (tb is null) continue;
+            overlay = w;
+            metaTb = tb;
+            indexTb = FindTextBlockByText(w, cut.VideoIndexText);
+            break;
+        }
+        Check(overlay is not null && metaTb is not null, "预览顶部参数条显示分辨率 / 帧率 / 编码 / 时长：" + cut.VideoMetaText);
+        Check(indexTb is not null, "预览顶部参数条显示序号：" + cut.VideoIndexText);
+        var videoView = cutView.FindName("Video") as FrameworkElement;
+        if (metaTb is not null && videoView is not null && videoView.IsLoaded)
+        {
+            try
+            {
+                var vp = videoView.PointToScreen(new Point(0, 0));
+                var mp = metaTb.PointToScreen(new Point(0, 0));
+                Check(mp.Y >= vp.Y - 2 && mp.Y < vp.Y + 40, $"参数条贴在预览画面顶部（相对画面 y={mp.Y - vp.Y:0.#}）");
+                Check(mp.X >= vp.X - 2 && mp.X < vp.X + videoView.ActualWidth, "参数条位于预览画面内部左侧");
+            }
+            catch (Exception ex) { Check(false, "参数条位置检查异常：" + ex.Message); }
+        }
+        else
+        {
+            Check(false, "未能定位预览画面或参数条");
+        }
+        Border? metaBar = metaTb is null ? null : FindVisualParent<Border>(metaTb);
+        Check(metaBar is not null && metaBar.VerticalAlignment == VerticalAlignment.Top, "参数条容器贴顶对齐");
+        Check(metaBar?.Background is SolidColorBrush mb && mb.Color.A > 0 && mb.Color.R < 40 && mb.Color.G < 40 && mb.Color.B < 40,
+            "参数条使用半透明深色底，保证在画面上可读");
+        Check(indexTb is not null && indexTb.HorizontalAlignment == HorizontalAlignment.Right, "序号靠参数条右侧显示");
+        await ShotScreenAsync("uiv142_01_meta_bar");
+
+        // 2) 播放控制条：上一帧 / 播放 / 下一帧 / 循环模式 / −1s / +1s / 倍速 的顺序与图标
+        var playBtn = buttons.FirstOrDefault(b => ReferenceEquals(b.Command, cut.PlayPauseCommand));
+        var stepBackBtn = buttons.FirstOrDefault(b => ReferenceEquals(b.Command, cut.StepBackCommand));
+        var stepForwardBtn = buttons.FirstOrDefault(b => ReferenceEquals(b.Command, cut.StepForwardCommand));
+        var modeBtn = buttons.FirstOrDefault(b => ReferenceEquals(b.Command, cut.CyclePlayModeCommand));
+        var jumpBackBtn = buttons.FirstOrDefault(b => ReferenceEquals(b.Command, cut.JumpBackCommand));
+        var jumpForwardBtn = buttons.FirstOrDefault(b => ReferenceEquals(b.Command, cut.JumpForwardCommand));
+        Check(playBtn is not null && stepBackBtn is not null && stepForwardBtn is not null && modeBtn is not null
+              && jumpBackBtn is not null && jumpForwardBtn is not null, "播放控制条按钮齐全（上一帧 / 播放 / 下一帧 / 循环 / −1s / +1s）");
+        if (playBtn is null || stepBackBtn is null || stepForwardBtn is null || modeBtn is null) return;
+        var bar = FindVisualParent<StackPanel>(playBtn);
+        Check(bar is not null && bar.HorizontalAlignment == HorizontalAlignment.Center, "播放控制条居中");
+        if (bar is null) return;
+        int iBack = bar.Children.IndexOf(stepBackBtn), iPlay = bar.Children.IndexOf(playBtn), iFwd = bar.Children.IndexOf(stepForwardBtn);
+        int iMode = bar.Children.IndexOf(modeBtn), iJb = bar.Children.IndexOf(jumpBackBtn), iJf = bar.Children.IndexOf(jumpForwardBtn);
+        Check(iBack >= 0 && iPlay > iBack && iFwd > iPlay && iMode > iFwd && iJb > iMode && iJf > iJb,
+            "按钮顺序为 上一帧 → 播放 → 下一帧 → 循环模式 → −1s → +1s");
+        Check((stepBackBtn.Content as string) == "\uE892", "上一帧使用播放器上一帧图标（\\uE892）");
+        Check((stepForwardBtn.Content as string) == "\uE893", "下一帧使用播放器下一帧图标（\\uE893）");
+        Check(stepBackBtn.Width == 40 && stepBackBtn.Height == 40 && stepForwardBtn.Width == 40 && stepForwardBtn.Height == 40,
+            "上一帧 / 下一帧为无边框大图标按钮");
+        Check(playBtn.Width >= 48 && playBtn.Height >= 48, $"播放键为大圆按钮（{playBtn.Width}×{playBtn.Height}）");
+        Check(CollectText(modeBtn).Contains(cut.PlayModeText), "循环模式按钮带当前模式文字：" + cut.PlayModeText);
+        var combo = bar.Children.OfType<ComboBox>().FirstOrDefault();
+        Check(combo is not null && bar.Children.IndexOf(combo) > iJf, "倍速下拉位于控制条最右侧");
+
+        // 3) 保留 / 放弃：未选中也带绿色 / 红色语义色，选中后整块高亮
+        var successBrush = _window.TryFindResource("SuccessBrush") as SolidColorBrush;
+        var successSoftBrush = _window.TryFindResource("SuccessSoftBrush") as SolidColorBrush;
+        var successBorderBrush = _window.TryFindResource("SuccessBorderBrush") as SolidColorBrush;
+        var dangerBrush = _window.TryFindResource("DangerBrush") as SolidColorBrush;
+        var dangerSoftBrush = _window.TryFindResource("DangerSoftBrush") as SolidColorBrush;
+        var dangerBorderBrush = _window.TryFindResource("DangerBorderBrush") as SolidColorBrush;
+        Check(successBrush is not null && successSoftBrush is not null && successBorderBrush is not null
+              && dangerBrush is not null && dangerSoftBrush is not null && dangerBorderBrush is not null, "找到保留 / 放弃语义色资源");
+        Check(keepBtn is not null && dropBtn is not null, "找到「保留」「放弃」按钮");
+        if (keepBtn is null || dropBtn is null) return;
+        Check(CollectText(keepBtn).Contains("\uE73E") && CollectText(dropBtn).Contains("\uE711"), "保留带勾 ✓、放弃带叉 ✕");
+        Check(successSoftBrush is not null && BrushColorEquals(keepBtn.Background, successSoftBrush.Color), "未选中「保留」：绿色浅底");
+        Check(successBrush is not null && BrushColorEquals(keepBtn.Foreground, successBrush.Color), "未选中「保留」：绿色文字");
+        Check(successBorderBrush is not null && BrushColorEquals(keepBtn.BorderBrush, successBorderBrush.Color), "未选中「保留」：绿色描边");
+        Check(dangerSoftBrush is not null && BrushColorEquals(dropBtn.Background, dangerSoftBrush.Color), "未选中「放弃」：红色浅底");
+        Check(dangerBrush is not null && BrushColorEquals(dropBtn.Foreground, dangerBrush.Color), "未选中「放弃」：红色文字");
+        Check(dangerBorderBrush is not null && BrushColorEquals(dropBtn.BorderBrush, dangerBorderBrush.Color), "未选中「放弃」：红色描边");
+        await ShotScreenAsync("uiv142_02_choice_unselected");
+
+        await FireAsync(() => cut.KeepOriginalCommand.Execute(null));
+        await WaitUntilAsync(() => cut.IsKeepOriginalSelected, 5000, "记录保留决定");
+        await Task.Delay(250);
+        Check(successBrush is not null && BrushColorEquals(keepBtn.Background, successBrush.Color), "选中「保留」：整块绿色高亮");
+        Check(dangerSoftBrush is not null && BrushColorEquals(dropBtn.Background, dangerSoftBrush.Color), "选中「保留」时「放弃」仍为红色浅底");
+        await ShotScreenAsync("uiv142_03_keep_selected");
+
+        await FireAsync(() => cut.DropOriginalCommand.Execute(null));
+        await WaitUntilAsync(() => cut.IsDropOriginalSelected, 5000, "记录放弃决定");
+        await Task.Delay(250);
+        Check(dangerBrush is not null && BrushColorEquals(dropBtn.Background, dangerBrush.Color), "选中「放弃」：整块红色高亮");
+        Check(successSoftBrush is not null && BrushColorEquals(keepBtn.Background, successSoftBrush.Color), "选中「放弃」时「保留」仍为绿色浅底");
+        await ShotScreenAsync("uiv142_04_drop_selected");
     }
 }

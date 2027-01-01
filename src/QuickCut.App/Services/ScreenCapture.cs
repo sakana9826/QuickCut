@@ -67,7 +67,7 @@ public static class ScreenCapture
         catch { /* 忽略 */ }
     }
 
-    public static bool CaptureWindow(Window window, string path)
+    public static bool CaptureWindow(Window window, string path, bool preferScreen = false)
     {
         try
         {
@@ -85,7 +85,8 @@ public static class ScreenCapture
             // PW_RENDERFULLCONTENT(2)：让 DWM 渲染整窗（包括 Direct3D 交换链承载的视频画面）。
             // 屏幕 GDI BitBlt 对硬件叠加层（MPO）上的视频常常只能拍到空白，所以优先用 PrintWindow，失败再退回 BitBlt。
             // 环境变量 QUICKCUT_CAPTURE=screen 可强制走屏幕 BitBlt（用于核对嵌入视频窗口的真实显示情况）。
-            bool preferPrint = !string.Equals(Environment.GetEnvironmentVariable("QUICKCUT_CAPTURE"), "screen", StringComparison.OrdinalIgnoreCase);
+            // preferScreen=true 同样走屏幕 BitBlt：LibVLC 覆盖层（ForegroundWindow）是独立窗口，PrintWindow 拍不到。
+            bool preferPrint = !preferScreen && !string.Equals(Environment.GetEnvironmentVariable("QUICKCUT_CAPTURE"), "screen", StringComparison.OrdinalIgnoreCase);
             bool ok = preferPrint && PrintWindow(hwnd, memDc, 2);
             bool usedPrintWindow = ok;
             if (!ok)
