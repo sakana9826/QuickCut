@@ -2077,8 +2077,8 @@ public sealed class AutomationRunner
         Check(modeBtn is not null, "播放条上有播放模式（循环）按钮");
         Check(bar is not null && modeBtn is not null && playBtn is not null
               && bar.Children.IndexOf(modeBtn) >= 0 && bar.Children.IndexOf(playBtn) >= 0
-              && bar.Children.IndexOf(modeBtn) > bar.Children.IndexOf(playBtn),
-            "播放模式按钮位于播放按钮右侧（v1.4.2 播放器式布局）");
+              && bar.Children.IndexOf(modeBtn) < bar.Children.IndexOf(playBtn),
+            "播放模式按钮位于播放按钮左侧（控制条最左）");
         Check(cut.PlayMode == PlaybackEndModes.Once && cut.PlayModeText == "播放一次", "默认播放模式为「播放一次」：" + cut.PlayModeText);
 
         // 中间底部的视频信息卡已移除，视频参数（分辨率 / 帧率 / 编码 / 时长）与序号改为显示在预览画面顶部参数条
@@ -2268,14 +2268,18 @@ public sealed class AutomationRunner
         if (bar is null) return;
         int iBack = bar.Children.IndexOf(stepBackBtn), iPlay = bar.Children.IndexOf(playBtn), iFwd = bar.Children.IndexOf(stepForwardBtn);
         int iMode = bar.Children.IndexOf(modeBtn), iJb = bar.Children.IndexOf(jumpBackBtn), iJf = bar.Children.IndexOf(jumpForwardBtn);
-        Check(iBack >= 0 && iPlay > iBack && iFwd > iPlay && iMode > iFwd && iJb > iMode && iJf > iJb,
-            "按钮顺序为 上一帧 → 播放 → 下一帧 → 循环模式 → −1s → +1s");
+        Check(iMode >= 0 && iBack > iMode && iPlay > iBack && iFwd > iPlay && iJb > iFwd && iJf > iJb,
+            "按钮顺序为 循环模式（最左）→ 上一帧 → 播放 → 下一帧 → −1s → +1s");
         Check((stepBackBtn.Content as string) == "\uE892", "上一帧使用播放器上一帧图标（\\uE892）");
         Check((stepForwardBtn.Content as string) == "\uE893", "下一帧使用播放器下一帧图标（\\uE893）");
         Check(stepBackBtn.Width == 40 && stepBackBtn.Height == 40 && stepForwardBtn.Width == 40 && stepForwardBtn.Height == 40,
             "上一帧 / 下一帧为无边框大图标按钮");
         Check(playBtn.Width >= 48 && playBtn.Height >= 48, $"播放键为大圆按钮（{playBtn.Width}×{playBtn.Height}）");
-        Check(CollectText(modeBtn).Contains(cut.PlayModeText), "循环模式按钮带当前模式文字：" + cut.PlayModeText);
+        Check(modeBtn.Width == 40 && modeBtn.Height == 40, "循环模式按钮为纯图标按钮（40×40）");
+        Check((modeBtn.Content as string) == cut.PlayModeGlyph && !string.IsNullOrEmpty(cut.PlayModeGlyph), "循环模式按钮只显示图标：" + cut.PlayModeGlyph);
+        string modeBtnText = CollectText(modeBtn).Replace("|", "").Trim();
+        Check(modeBtnText.Length > 0 && modeBtnText.Replace(cut.PlayModeGlyph, "").Length == 0, "循环模式按钮只含图标、不带任何文字");
+        Check((modeBtn.ToolTip as string)?.Contains(cut.PlayModeText) == true, "循环模式按钮 ToolTip 说明当前模式：" + modeBtn.ToolTip);
         var combo = bar.Children.OfType<ComboBox>().FirstOrDefault();
         Check(combo is not null && bar.Children.IndexOf(combo) > iJf, "倍速下拉位于控制条最右侧");
 

@@ -186,25 +186,19 @@
                     </Grid>
                 </Border>
 
-                <!-- 播放控制条（居中）：上一帧 / 播放 / 下一帧 / 循环模式（参考播放器按钮样式）+ 快退快进 + 倍速 -->
+                <!-- 播放控制条（居中）：循环模式（纯图标，最左侧）/ 上一帧 / 大圆播放 / 下一帧 | 快退快进 | 倍速 -->
                 <Grid Grid.Row="2" Margin="2,12,2,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <!-- 循环模式：播放一次 / 单条循环 / 顺序播放下一条（纯图标，点击切换并记住；当前模式见 ToolTip 与状态提示） -->
+                        <Button Style="{StaticResource TransportButtonStyle}" Width="40" Height="40" FontSize="17" Margin="0,0,10,0"
+                                Command="{Binding CyclePlayModeCommand}" Content="{Binding PlayModeGlyph}" ToolTip="{Binding PlayModeTooltip}" />
+
                         <Button Style="{StaticResource TransportButtonStyle}" Width="40" Height="40" FontSize="17"
                                 Command="{Binding StepBackCommand}" Content="&#xE892;" ToolTip="上一帧（←）" />
                         <Button Style="{StaticResource PlayButtonStyle}" Margin="12,0" Command="{Binding PlayPauseCommand}"
                                 Content="{Binding PlayGlyph}" ToolTip="{Binding PlayTooltip}" />
                         <Button Style="{StaticResource TransportButtonStyle}" Width="40" Height="40" FontSize="17"
                                 Command="{Binding StepForwardCommand}" Content="&#xE893;" ToolTip="下一帧（→）" />
-
-                        <!-- 循环模式：播放一次 / 单条循环 / 顺序播放下一条（点击切换并记住） -->
-                        <Button Style="{StaticResource TransportButtonStyle}" Width="40" Height="40" FontSize="17" Margin="14,0,0,0"
-                                Command="{Binding CyclePlayModeCommand}" ToolTip="{Binding PlayModeTooltip}">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding PlayModeGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="17" VerticalAlignment="Center" />
-                                <TextBlock Text="{Binding PlayModeText}" FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="11.5" FontWeight="Normal"
-                                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="5,0,0,0" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
 
                         <Border Width="1" Height="22" Background="{DynamicResource BorderBrush}" Margin="12,0" VerticalAlignment="Center" />
                         <Button Style="{StaticResource SecondaryButtonStyle}" Width="46" Height="34" Padding="0" FontSize="12" FontWeight="SemiBold"
