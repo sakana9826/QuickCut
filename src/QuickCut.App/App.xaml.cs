@@ -94,6 +94,7 @@ public partial class App : Application
             services.AddSingleton<ProjectSyncService>();
             services.AddSingleton<LocalTaskService>();
             services.AddSingleton<TaskBoardService>();
+            services.AddSingleton<TaskExportService>();
             services.AddSingleton<IVlcPlaybackService, VlcPlaybackService>();
             services.AddSingleton<IDialogService, DialogService>();
             services.AddSingleton<MainViewModel>();

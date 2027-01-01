@@ -44,10 +44,13 @@ public class FileManagementPolicyTests
         var vb = sync.Videos.Single(v => v.FileName == "b.mp4");
 
         // a：完整保留 full_saved；b：粗剪 trimmed（产物文件真实存在）
+        Directory.CreateDirectory(task.OutputDirectory);
         string fullOut = Path.Combine(task.OutputDirectory, "a.mp4");
         await File.WriteAllTextAsync(fullOut, "aaaa");
         va.Status = VideoStatus.Completed;
         va.ResultKind = VideoResultKind.FullSaved;
+        va.ExportedResultKind = VideoResultKind.FullSaved;
+        va.ExportedAt = DateTimeOffset.Now;
         va.OutputFilePath = fullOut;
         va.CompletedAt = DateTimeOffset.Now;
         await ws.Repo.UpdateVideoAsync(va);
@@ -56,6 +59,8 @@ public class FileManagementPolicyTests
         await File.WriteAllTextAsync(clipOut, "bbbb");
         vb.Status = VideoStatus.Completed;
         vb.ResultKind = VideoResultKind.Trimmed;
+        vb.ExportedResultKind = VideoResultKind.Trimmed;
+        vb.ExportedAt = DateTimeOffset.Now;
         vb.OutputFilePath = clipOut;
         vb.CompletedAt = DateTimeOffset.Now;
         await ws.Repo.UpdateVideoAsync(vb);
@@ -100,6 +105,7 @@ public class FileManagementPolicyTests
         Assert.Equal(VideoStatus.Pending, ca.Status);
         Assert.Equal(VideoResultKind.None, ca.ResultKind);
         Assert.Null(ca.CompletedAt);
+        Assert.Null(ca.ExportedAt);
         Assert.Null(ca.OutputFilePath);
         Assert.False(ca.IsCompleted);
         Assert.Equal(ProjectTaskStatus.Paused, changed.Task.Status);
@@ -120,10 +126,13 @@ public class FileManagementPolicyTests
         var sync = await service.SyncTaskAsync(task);
         var v = Assert.Single(sync.Videos);
 
+        Directory.CreateDirectory(task.OutputDirectory);
         string fullOut = Path.Combine(task.OutputDirectory, "a.mp4");
         await File.WriteAllTextAsync(fullOut, "data");
         v.Status = VideoStatus.Completed;
         v.ResultKind = VideoResultKind.FullSaved;
+        v.ExportedResultKind = VideoResultKind.FullSaved;
+        v.ExportedAt = DateTimeOffset.Now;
         v.OutputFilePath = fullOut;
         v.CompletedAt = DateTimeOffset.Now;
         await ws.Repo.UpdateVideoAsync(v);
@@ -131,10 +140,11 @@ public class FileManagementPolicyTests
         File.Delete(fullOut);
         var rescan = await service.SyncTaskAsync(await ws.Repo.GetTaskAsync(task.Id) ?? task);
         var after = Assert.Single(rescan.Videos);
-        Assert.Equal(VideoStatus.InProgress, after.Status);
-        Assert.Equal(VideoResultKind.None, after.ResultKind);
-        Assert.Null(after.CompletedAt);
+        Assert.Equal(VideoResultKind.FullSaved, after.ResultKind); // 粗剪决定保留
+        Assert.Equal(VideoResultKind.None, after.ExportedResultKind); // 已导出结论失效
+        Assert.Null(after.ExportedAt);
         Assert.False(after.IsCompleted);
+        Assert.True(after.IsWaitingExport);
         Assert.True(rescan.Task.Status.IsPendingContinue());
         Assert.NotEqual(ProjectTaskStatus.Completed, rescan.Task.Status);
         Assert.True(File.Exists(a)); // 原始文件始终保留
@@ -154,8 +164,11 @@ public class FileManagementPolicyTests
         var v = Assert.Single(sync.Videos);
 
         // 没有筛选片段时点「放弃」：原视频留在原文件夹，_处理后 为空，仍算粗剪完成（trimmed）
+        Directory.CreateDirectory(task.OutputDirectory);
         v.Status = VideoStatus.Completed;
         v.ResultKind = VideoResultKind.Trimmed;
+        v.ExportedResultKind = VideoResultKind.Trimmed;
+        v.ExportedAt = DateTimeOffset.Now;
         v.OutputFilePath = null;
         v.CompletedAt = DateTimeOffset.Now;
         await ws.Repo.UpdateVideoAsync(v);
@@ -188,12 +201,15 @@ public class FileManagementPolicyTests
         var v = Assert.Single(sync.Videos);
 
         // 保留原片段（full_saved）：完整原视频 + 1 个筛选片段都在「_处理后」
+        Directory.CreateDirectory(task.OutputDirectory);
         string fullOut = Path.Combine(task.OutputDirectory, "a.mp4");
         string clipOut = Path.Combine(task.OutputDirectory, "a_风景_001.mp4");
         await File.WriteAllTextAsync(fullOut, "data");
         await File.WriteAllTextAsync(clipOut, "clip");
         v.Status = VideoStatus.Completed;
         v.ResultKind = VideoResultKind.FullSaved;
+        v.ExportedResultKind = VideoResultKind.FullSaved;
+        v.ExportedAt = DateTimeOffset.Now;
         v.OutputFilePath = fullOut;
         v.CompletedAt = DateTimeOffset.Now;
         await ws.Repo.UpdateVideoAsync(v);
@@ -208,14 +224,15 @@ public class FileManagementPolicyTests
         File.Delete(clipOut);
         var rescan = await service.SyncTaskAsync(await ws.Repo.GetTaskAsync(task.Id) ?? task);
         var after = Assert.Single(rescan.Videos);
-        Assert.Equal(VideoStatus.InProgress, after.Status);
-        Assert.Equal(VideoResultKind.None, after.ResultKind);
-        Assert.Null(after.CompletedAt);
+        Assert.Equal(VideoResultKind.FullSaved, after.ResultKind); // 决定保留
+        Assert.Equal(VideoResultKind.None, after.ExportedResultKind);
+        Assert.Null(after.ExportedAt);
         Assert.False(after.IsCompleted);
+        Assert.True(after.IsWaitingExport);
         Assert.True(File.Exists(fullOut));
         Assert.True(File.Exists(a));
         var clipAfter = Assert.Single(await ws.Repo.GetClipsAsync(v.Id));
-        Assert.Equal(ClipExportStatus.Failed, clipAfter.ExportStatus);
+        Assert.Equal(ClipExportStatus.NotExported, clipAfter.ExportStatus);
     }
 
     [Fact]

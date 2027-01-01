@@ -38,7 +38,7 @@ public static class ProjectTaskStatuses
         ProjectTaskStatus.Downloading => "正在下载",
         ProjectTaskStatus.DownloadCompleted => "下载完成",
         ProjectTaskStatus.Cutting => "正在粗剪",
-        ProjectTaskStatus.WaitingExport => "等待导出",
+        ProjectTaskStatus.WaitingExport => "待确认处理",
         ProjectTaskStatus.Exporting => "正在导出",
         ProjectTaskStatus.Paused => "已暂停",
         ProjectTaskStatus.DownloadFailed => "下载失败",
@@ -125,6 +125,15 @@ public sealed class TaskBoardItem
     public string ClipText { get; set; } = "";
     public int VideoTotal { get; set; }
     public int VideoDone { get; set; }
+    /// <summary>已粗剪（点过保留 / 放弃）的视频数量。</summary>
+    public int DecidedCount { get; set; }
+    /// <summary>还有多少视频没选保留 / 放弃。</summary>
+    public int UndecidedCount => Math.Max(0, VideoTotal - DecidedCount);
+    /// <summary>该任务是否有可以「确认处理」的视频（至少已完成粗剪；为 false 时点了也只会提示先去粗剪）。</summary>
+    public bool CanConfirmProcess { get; set; }
+    /// <summary>最近一次确认处理的输出文件夹（已导出时展示）。</summary>
+    public string? OutputDirectory { get; set; }
+    public string OutputText => string.IsNullOrWhiteSpace(OutputDirectory) ? "" : "已导出到：" + OutputDirectory;
     public int ClipCount { get; set; }
     public int ExportedCount { get; set; }
     public int PendingClipCount { get; set; }

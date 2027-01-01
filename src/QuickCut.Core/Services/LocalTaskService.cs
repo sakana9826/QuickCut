@@ -8,10 +8,9 @@ public sealed record LocalTaskSyncResult(ProjectTask Task, IReadOnlyList<VideoIt
 /// <summary>
 /// 本地文件夹任务的创建 / 扫描同步。文件管理铁律：
 /// - 原始文件夹始终保持原样：不删除、不移动、不重命名、不清空任何原始视频；
-/// - 唯一输出位置是输入文件夹同级的「原文件夹名称_处理后」；
-/// - 重扫时按「原路径 + 文件信息（大小 / 修改时间）」匹配历史任务记录，匹配成功则保留并显示原处理状态
-///   （trimmed / full_saved），文件信息变化则视为新文件重置状态；
-/// - 扫描只是合并/补全记录，不因为文件暂时不在扫描结果中而删除历史记录。
+/// - 粗剪阶段点「保留 / 放弃」只记录决定（result_type），不碰任何文件夹；真正的输出统一在任务列表点「确认处理」时导出到用户选择的输出文件夹；
+/// - 重扫时按「原路径 + 文件信息（大小 / 修改时间）」匹配历史任务记录，匹配成功则保留原处理决定与导出状态，文件信息变化则视为新文件重置；
+/// - 扫描只是合并/补全记录，不因为文件暂时不在扫描结果中而删除历史记录；扫描本身不创建任何文件夹。
 /// </summary>
 public sealed class LocalTaskService
 {
@@ -24,15 +23,16 @@ public sealed class LocalTaskService
         _scanner = scanner;
     }
 
-    /// <summary>按输入文件夹找到已有任务（含已完成 / 已放弃的历史任务）并更新其派生输出目录 / 递归选项；没有则新建等待处理任务。</summary>
+    /// <summary>按输入文件夹找到已有任务（含已完成 / 已放弃的历史任务）并更新其递归选项；没有则新建等待处理任务。
+    /// 已有任务保留用户此前「确认处理」时选过的输出文件夹；新任务的输出文件夹只作为默认建议（同级「原名_处理后」），此时不会创建文件夹。</summary>
     public async Task<ProjectTask> EnsureTaskAsync(string inputDirectory, bool recursive, CancellationToken ct = default)
     {
         var input = PathSafety.NormalizeDirectory(inputDirectory);
         if (input.Length == 0) throw new InvalidOperationException("请先选择输入文件夹。");
         if (!Directory.Exists(input)) throw new DirectoryNotFoundException($"输入文件夹不存在：{input}");
 
-        var output = PathSafety.BuildProcessedDirectory(input);
-        var validation = PathSafety.ValidateInputOutput(input, output);
+        var defaultOutput = PathSafety.BuildProcessedDirectory(input);
+        var validation = PathSafety.ValidateInputOutput(input, defaultOutput);
         if (!validation.IsValid) throw new InvalidOperationException(validation.Message);
 
         var now = DateTimeOffset.Now;
@@ -43,7 +43,8 @@ public sealed class LocalTaskService
             PathSafety.AreSameDirectory(t.Source, input));
         if (existing is not null)
         {
-            existing.OutputDirectory = output;
+            if (string.IsNullOrWhiteSpace(existing.OutputDirectory))
+                existing.OutputDirectory = defaultOutput;
             existing.Recursive = recursive;
             existing.UpdatedAt = now;
             existing.LastAccessedAt = now;
@@ -61,7 +62,7 @@ public sealed class LocalTaskService
             TaskType = ProjectTaskType.LocalFolder,
             MediaType = MediaMode.Video,
             Source = input,
-            OutputDirectory = output,
+            OutputDirectory = defaultOutput,
             Recursive = recursive,
             Status = ProjectTaskStatus.Waiting,
             CreatedAt = now,
@@ -87,13 +88,14 @@ public sealed class LocalTaskService
     public async Task<LocalTaskSyncResult> SyncTaskAsync(ProjectTask task, CancellationToken ct = default)
     {
         var input = PathSafety.NormalizeDirectory(task.Source);
-        var output = PathSafety.BuildProcessedDirectory(input);
-        var validation = PathSafety.ValidateInputOutput(input, output);
+        var defaultOutput = PathSafety.BuildProcessedDirectory(input);
+        var validation = PathSafety.ValidateInputOutput(input, defaultOutput);
         if (!validation.IsValid) throw new InvalidOperationException(validation.Message);
         if (!Directory.Exists(input)) throw new DirectoryNotFoundException($"输入文件夹不存在：{input}");
 
-        task.OutputDirectory = output;
-        Directory.CreateDirectory(output);
+        // 输出文件夹只作为「确认处理」时的默认建议/用户选择记录；扫描阶段绝不创建文件夹、不写入任何文件
+        if (string.IsNullOrWhiteSpace(task.OutputDirectory))
+            task.OutputDirectory = defaultOutput;
 
         var scanned = _scanner.Scan(input, task.Recursive);
         var existing = (await _repo.GetVideosByTaskAsync(task.Id, ct)).ToList();
@@ -155,11 +157,8 @@ public sealed class LocalTaskService
             bool sourceChanged = HasSourceIdentity(video) && !MatchesSourceIdentity(video, size, mtime);
             if (sourceChanged)
                 await ResetVideoForChangedSourceAsync(video, ct);
-            else if (video.ResultKind == VideoResultKind.None &&
-                     video.Status is VideoStatus.Completed or VideoStatus.CompletedWithErrors)
-                await NormalizeLegacyCompletionAsync(video, ct);
-            else if (video.IsCompleted)
-                await ValidateCompletionFilesAsync(video, ct);
+            else if (video.ExportedResultKind != VideoResultKind.None)
+                await ValidateExportedFilesAsync(video, ct);
 
             video.FilePath = path;
             video.FileName = fileName;
@@ -207,6 +206,8 @@ public sealed class LocalTaskService
         }
         video.Status = VideoStatus.Pending;
         video.ResultKind = VideoResultKind.None;
+        video.ExportedResultKind = VideoResultKind.None;
+        video.ExportedAt = null;
         video.OutputFilePath = null;
         video.CompletedAt = null;
         video.ErrorMessage = null;
@@ -216,70 +217,43 @@ public sealed class LocalTaskService
         video.NextClipNumber = 1;
     }
 
-    /// <summary>旧版本把「跳过无片段视频」误标为已完成：没有实际导出结果时一律恢复为未完成。</summary>
-    private async Task NormalizeLegacyCompletionAsync(VideoItem video, CancellationToken ct)
+    /// <summary>
+    /// 重扫时复核已导出结果文件是否仍在：输出文件夹里的完整视频 / 筛选片段缺失、或导出决定与当前决定不一致，
+    /// 只清掉「已导出」标记（原片段处理决定保留不变），让任务回到「待确认处理」，可再次点「确认处理」重新导出。
+    /// </summary>
+    private async Task ValidateExportedFilesAsync(VideoItem video, CancellationToken ct)
     {
-        var clips = await _repo.GetClipsAsync(video.Id, ct);
-        bool allClipsExported = clips.Count > 0 && clips.All(c =>
-            c.ExportStatus == ClipExportStatus.Exported &&
-            !string.IsNullOrWhiteSpace(c.ExportedPath) &&
-            File.Exists(c.ExportedPath));
-        if (allClipsExported)
-        {
-            video.ResultKind = VideoResultKind.Trimmed;
-            video.Status = VideoStatus.Completed;
-            video.OutputFilePath = clips.OrderBy(c => c.Number).First().ExportedPath;
-            video.CompletedAt ??= video.UpdatedAt;
-        }
-        else
-        {
-            video.Status = VideoStatus.Pending;
-            video.ResultKind = VideoResultKind.None;
-            video.OutputFilePath = null;
-            video.CompletedAt = null;
-        }
-    }
-
-    /// <summary>重扫时复核已标记完成的结果文件是否仍存在；缺失则回到未完成/处理中，缺失的片段可重新导出。</summary>
-    private async Task ValidateCompletionFilesAsync(VideoItem video, CancellationToken ct)
-    {
-        bool fullMissing = video.ResultKind == VideoResultKind.FullSaved &&
+        bool fullMissing = video.ExportedResultKind == VideoResultKind.FullSaved &&
             (string.IsNullOrWhiteSpace(video.OutputFilePath) || !File.Exists(video.OutputFilePath));
 
         bool clipsMissing = false;
         var clips = await _repo.GetClipsAsync(video.Id, ct);
-        // 放弃原片段（trimmed）允许没有任何筛选片段：此时新文件夹没有输出，视频依然算粗剪完成
-        if (video.ResultKind == VideoResultKind.Trimmed || (video.ResultKind == VideoResultKind.FullSaved && clips.Count > 0))
+        foreach (var clip in clips)
         {
-            foreach (var clip in clips)
+            if (clip.ExportStatus == ClipExportStatus.Exported &&
+                (string.IsNullOrWhiteSpace(clip.ExportedPath) || !File.Exists(clip.ExportedPath)))
             {
-                if (clip.ExportStatus == ClipExportStatus.Exported &&
-                    (string.IsNullOrWhiteSpace(clip.ExportedPath) || !File.Exists(clip.ExportedPath)))
-                {
-                    clip.ExportStatus = ClipExportStatus.Failed;
-                    clip.ExportError = "导出文件已不存在，需要重新导出";
-                    clip.ExportedPath = null;
-                    clip.ExportedAt = null;
-                    clip.TempPath = null;
-                    clip.UpdatedAt = DateTimeOffset.Now;
-                    await _repo.UpdateClipAsync(clip, null, ct);
-                    clipsMissing = true;
-                }
-                else if (clip.ExportStatus != ClipExportStatus.Exported)
-                {
-                    clipsMissing = true;
-                }
+                clip.ExportStatus = ClipExportStatus.NotExported;
+                clip.ExportError = null;
+                clip.ExportedPath = null;
+                clip.ExportedAt = null;
+                clip.TempPath = null;
+                clip.UpdatedAt = DateTimeOffset.Now;
+                await _repo.UpdateClipAsync(clip, null, ct);
+                clipsMissing = true;
+            }
+            else if (clip.ExportStatus != ClipExportStatus.Exported)
+            {
+                clipsMissing = true;
             }
         }
-        if (!fullMissing && !clipsMissing) return;
+        bool decisionChanged = video.ExportedResultKind != video.ResultKind;
+        if (!fullMissing && !clipsMissing && !decisionChanged) return;
 
-        video.Status = VideoStatus.InProgress;
-        video.ResultKind = VideoResultKind.None;
+        video.ExportedResultKind = VideoResultKind.None;
+        video.ExportedAt = null;
         video.OutputFilePath = null;
-        video.CompletedAt = null;
-        video.ErrorMessage = fullMissing
-            ? "保留的原视频输出文件已不存在，需要重新导出"
-            : "部分筛选片段输出文件已不存在，需要重新导出";
+        video.ErrorMessage = "输出文件夹里的文件已不存在或与当前选择不一致，可点「确认处理」重新导出";
     }
 
     /// <summary>
@@ -307,7 +281,7 @@ public sealed class LocalTaskService
                 }
             }
             keptExported += exported.Count;
-            if (exported.Count == 0 && video.ResultKind != VideoResultKind.FullSaved)
+            if (exported.Count == 0 && video.ExportedResultKind != VideoResultKind.FullSaved)
             {
                 await _repo.DeleteVideosAsync(new[] { video.Id }, ct);
                 removedVideos++;
@@ -340,12 +314,16 @@ public sealed class LocalTaskService
     }
 
     /// <summary>
-    /// 根据任务内视频状态计算进度与状态：只有「已完成 + 有明确结果（trimmed / full_saved）」才计入完成；
-    /// 导出失败 / 取消保持未完成（不会因为点击过完成就标记成功）。不改变运行中的状态，除非全部真正完成。
+    /// 根据任务内视频状态计算进度与状态（两阶段）：
+    /// - 已粗剪（点过保留 / 放弃）= IsTrimFinished；已导出（点「确认处理」导出成功）= IsCompleted；
+    /// - 全部视频都已粗剪且全部已导出 → 已完成；
+    /// - 全部视频都已粗剪但还有没导出的 → 待确认处理（除非上次导出刚失败 → 导出失败）；
+    /// - 还有视频没粗剪 → 回到待继续（暂停）。
     /// </summary>
     private async Task<ProjectTask> ApplyComputedStateAsync(ProjectTask task, IReadOnlyList<VideoItem> videos, CancellationToken ct)
     {
         int total = videos.Count;
+        int decided = videos.Count(v => v.IsTrimFinished);
         int done = videos.Count(v => v.IsCompleted);
         task.Progress = total > 0 ? Math.Round(done * 100.0 / total, 1) : 0;
 
@@ -361,11 +339,18 @@ public sealed class LocalTaskService
         else if (done == total)
         {
             task.Status = ProjectTaskStatus.Completed;
+            task.LastError = null;
         }
-        else if (task.Status is ProjectTaskStatus.Completed or ProjectTaskStatus.ExportFailed)
+        else if (decided == total)
         {
-            // 之前已完成，但重扫后加入了新视频 / 有未完成记录：回到待继续
-            task.Status = ProjectTaskStatus.Paused;
+            if (task.Status != ProjectTaskStatus.ExportFailed)
+                task.Status = ProjectTaskStatus.WaitingExport;
+        }
+        else
+        {
+            // 还有视频没选保留 / 放弃：之前已完成 / 待确认 / 导出失败都回到待继续
+            if (task.Status is ProjectTaskStatus.Completed or ProjectTaskStatus.ExportFailed or ProjectTaskStatus.WaitingExport)
+                task.Status = ProjectTaskStatus.Paused;
         }
 
         task.UpdatedAt = DateTimeOffset.Now;

@@ -177,6 +177,8 @@ public class V12TaskAndAudioTests
 
         v.Status = VideoStatus.Completed;
         v.ResultKind = VideoResultKind.Trimmed;
+        v.ExportedResultKind = VideoResultKind.Trimmed;
+        v.ExportedAt = DateTimeOffset.Now;
         v.CompletedAt = DateTimeOffset.Now;
         await ws.Repo.UpdateVideoAsync(v);
         await localTasks.RefreshStatsAsync(task.Id);

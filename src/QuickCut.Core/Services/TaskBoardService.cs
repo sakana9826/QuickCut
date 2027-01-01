@@ -79,10 +79,10 @@ public sealed class TaskBoardService
     {
         var clips = videos.SelectMany(v => clipsByVideo.TryGetValue(v.Id, out var list) ? list : new List<ClipItem>()).ToList();
         int total = videos.Count;
+        int decided = videos.Count(v => v.IsTrimFinished);
         int done = videos.Count(v => v.IsCompleted);
-        int trimmed = videos.Count(v => v.ResultKind == VideoResultKind.Trimmed);
-        int fullSaved = videos.Count(v => v.ResultKind == VideoResultKind.FullSaved);
-        bool anyErrors = videos.Any(v => !v.IsCompleted && (v.Status == VideoStatus.CompletedWithErrors || !string.IsNullOrWhiteSpace(v.ErrorMessage)));
+        int trimmed = videos.Count(v => v.IsTrimFinished && v.ResultKind == VideoResultKind.Trimmed);
+        int fullSaved = videos.Count(v => v.IsTrimFinished && v.ResultKind == VideoResultKind.FullSaved);
         int exported = clips.Count(c => c.ExportStatus == ClipExportStatus.Exported);
         int pending = clips.Count - exported;
 
@@ -99,7 +99,11 @@ public sealed class TaskBoardService
         {
             status = ProjectTaskStatus.Completed;
         }
-        else if (status is ProjectTaskStatus.Completed or ProjectTaskStatus.ExportFailed or ProjectTaskStatus.Abandoned)
+        else if (decided == total)
+        {
+            status = task.Status == ProjectTaskStatus.ExportFailed ? ProjectTaskStatus.ExportFailed : ProjectTaskStatus.WaitingExport;
+        }
+        else if (status is ProjectTaskStatus.Completed or ProjectTaskStatus.ExportFailed or ProjectTaskStatus.WaitingExport)
         {
             status = ProjectTaskStatus.Paused;
         }
@@ -108,6 +112,14 @@ public sealed class TaskBoardService
                       ?? videos.FirstOrDefault(v => v.Status == VideoStatus.InProgress)
                       ?? videos.FirstOrDefault(v => v.Status == VideoStatus.Pending);
         var coverVideo = current is { IsAudioOnly: false } ? current : videos.FirstOrDefault(v => !v.IsAudioOnly);
+
+        // 导出失败 / 待确认处理时给出原因（取最近一次失败记录）
+        var failedVideo = videos.FirstOrDefault(v => v.IsTrimFinished && !v.IsCompleted && !string.IsNullOrWhiteSpace(v.ErrorMessage));
+        string? error = null;
+        if (status == ProjectTaskStatus.ExportFailed)
+            error = !string.IsNullOrWhiteSpace(task.LastError) ? task.LastError : (failedVideo?.ErrorMessage ?? "上次导出未全部成功，可点击「确认处理」重试（已导出的文件不会重复生成）");
+        else if (status == ProjectTaskStatus.WaitingExport && done > 0 && failedVideo is not null)
+            error = failedVideo.ErrorMessage;
 
         return new TaskBoardItem
         {
@@ -121,16 +133,21 @@ public sealed class TaskBoardService
             CoverKey = "cover_" + task.Id,
             CoverTimeMs = CoverTimeFor(coverVideo?.DurationMs ?? 0),
             Status = status,
-            ProgressPercent = total > 0 ? Math.Round(done * 100.0 / total, 1) : 0,
-            ProgressText = total > 0 ? $"{done} / {total} 个视频已完成" + (fullSaved > 0 || trimmed > 0 ? $"（trimmed {trimmed} · full_saved {fullSaved}）" : "") : "还没有视频",
+            ProgressPercent = total > 0 ? Math.Round(decided * 100.0 / total, 1) : 0,
+            ProgressText = total > 0
+                ? $"已粗剪 {decided} / {total} · 已导出 {done} / {total}" + (fullSaved > 0 || trimmed > 0 ? $"（保留 {fullSaved} · 放弃 {trimmed}）" : "")
+                : "还没有视频",
             VideoTotal = total,
             VideoDone = done,
+            DecidedCount = decided,
             ClipCount = clips.Count,
             ExportedCount = exported,
             PendingClipCount = pending,
             CurrentItemText = current is null ? "" : $"当前处理：{current.FileName}",
             ClipText = clips.Count == 0 ? "还没有片段" : $"片段 {clips.Count} 个 · 已导出 {exported} 个",
-            ErrorMessage = anyErrors ? $"有 {videos.Count(v => !v.IsCompleted)} 个视频尚未完成（导出失败或未导出，可继续处理恢复）" : null,
+            ErrorMessage = error,
+            OutputDirectory = done > 0 ? task.OutputDirectory : null,
+            CanConfirmProcess = decided > 0,
             CreatedAt = task.CreatedAt,
             LastAccessedAt = task.LastAccessedAt,
             ActionText = status == ProjectTaskStatus.Completed ? "查看" : "继续处理",
@@ -143,13 +160,14 @@ public sealed class TaskBoardService
     {
         var clips = videos.SelectMany(v => clipsByVideo.TryGetValue(v.Id, out var list) ? list : new List<ClipItem>()).ToList();
         int total = videos.Count;
+        int decided = videos.Count(v => v.IsTrimFinished);
         int done = videos.Count(v => v.IsCompleted);
-        bool anyErrors = videos.Any(v => !v.IsCompleted && (v.Status == VideoStatus.CompletedWithErrors || !string.IsNullOrWhiteSpace(v.ErrorMessage)));
         int exported = clips.Count(c => c.ExportStatus == ClipExportStatus.Exported);
 
         ProjectTaskStatus status;
-        if (total > 0 && done == total && !anyErrors) status = ProjectTaskStatus.Completed;
-        else if (clips.Count > 0 || videos.Any(v => v.Status == VideoStatus.InProgress)) status = ProjectTaskStatus.Paused;
+        if (total > 0 && done == total) status = ProjectTaskStatus.Completed;
+        else if (total > 0 && decided == total) status = ProjectTaskStatus.WaitingExport;
+        else if (clips.Count > 0 || decided > 0 || videos.Any(v => v.Status == VideoStatus.InProgress)) status = ProjectTaskStatus.Paused;
         else status = ProjectTaskStatus.Waiting;
 
         var current = videos.FirstOrDefault(v => v.Id == project.CurrentVideoId)
@@ -172,16 +190,19 @@ public sealed class TaskBoardService
             CoverKey = "cover_legacy_local",
             CoverTimeMs = CoverTimeFor(coverVideo?.DurationMs ?? 0),
             Status = status,
-            ProgressPercent = total > 0 ? Math.Round(done * 100.0 / total, 1) : 0,
-            ProgressText = total > 0 ? $"{done} / {total} 个视频已完成" : "还没有视频",
+            ProgressPercent = total > 0 ? Math.Round(decided * 100.0 / total, 1) : 0,
+            ProgressText = total > 0 ? $"已粗剪 {decided} / {total} · 已导出 {done} / {total}" : "还没有视频",
             VideoTotal = total,
             VideoDone = done,
+            DecidedCount = decided,
             ClipCount = clips.Count,
             ExportedCount = exported,
             PendingClipCount = clips.Count - exported,
             CurrentItemText = current is null ? "" : $"当前处理：{current.FileName}",
             ClipText = clips.Count == 0 ? "还没有片段" : $"片段 {clips.Count} 个 · 已导出 {exported} 个",
-            ErrorMessage = anyErrors ? "有视频尚未完成（导出失败或未导出，可继续处理恢复）" : null,
+            ErrorMessage = null,
+            OutputDirectory = done > 0 ? project.OutputDirectory : null,
+            CanConfirmProcess = decided > 0,
             CreatedAt = project.UpdatedAt,
             LastAccessedAt = project.UpdatedAt,
             ActionText = status == ProjectTaskStatus.Completed ? "查看" : "继续处理",
@@ -241,21 +262,19 @@ public sealed class TaskBoardService
                     {
                         case VideoStatus.Completed when video.IsCompleted:
                             status = ProjectTaskStatus.Completed;
-                            cutText = video.ResultKind == VideoResultKind.FullSaved ? "原视频已完整保留（full_saved）" : "粗剪与导出已完成（trimmed）";
+                            cutText = (video.ResultKind == VideoResultKind.FullSaved ? "原视频已完整保留（full_saved）" : "仅保留筛选片段（trimmed）") + " · 已导出";
                             break;
-                        case VideoStatus.Completed:
-                            status = task.InQueue ? ProjectTaskStatus.Paused : ProjectTaskStatus.Abandoned;
-                            cutText = "尚未完成导出，可继续处理";
+                        case VideoStatus.Completed when video.IsTrimFinished:
+                            status = task.InQueue ? ProjectTaskStatus.WaitingExport : ProjectTaskStatus.Abandoned;
+                            cutText = "已粗剪（" + (video.ResultKind == VideoResultKind.FullSaved ? "保留原片段" : "放弃原片段") + "），待确认处理";
                             break;
                         case VideoStatus.CompletedWithErrors:
                             status = ProjectTaskStatus.ExportFailed;
                             cutText = "有片段未成功导出";
                             break;
                         case VideoStatus.InProgress:
-                            status = clips.Any(c => c.ExportStatus == ClipExportStatus.Exported) || clips.Count > 0
-                                ? ProjectTaskStatus.WaitingExport
-                                : ProjectTaskStatus.Paused;
-                            cutText = "粗剪中，可继续";
+                            status = task.InQueue ? ProjectTaskStatus.Paused : ProjectTaskStatus.Abandoned;
+                            cutText = clips.Count > 0 ? "粗剪中，可继续" : "正在粗剪";
                             break;
                         default:
                             status = task.InQueue ? ProjectTaskStatus.DownloadCompleted : ProjectTaskStatus.Abandoned;
@@ -263,8 +282,11 @@ public sealed class TaskBoardService
                             break;
                     }
                     progress = status == ProjectTaskStatus.Completed ? 100
-                        : (clips.Count > 0 ? Math.Round(exported * 100.0 / clips.Count, 1) : 0);
-                    progressText = clips.Count == 0 ? "已下载，尚未创建片段" : $"片段 {clips.Count} 个 · 已导出 {exported} 个";
+                        : (video.IsTrimFinished ? 60
+                        : (clips.Count > 0 ? Math.Round(exported * 100.0 / clips.Count, 1) : 0));
+                    progressText = video.IsTrimFinished
+                        ? $"已粗剪 · 原片段{(video.ResultKind == VideoResultKind.FullSaved ? "保留" : "放弃")} · {(video.IsCompleted ? "已导出" : "待确认处理")}"
+                        : (clips.Count == 0 ? "已下载，尚未创建片段" : $"片段 {clips.Count} 个 · 已导出 {exported} 个");
                 }
                 break;
         }
@@ -285,6 +307,7 @@ public sealed class TaskBoardService
             ProgressText = progressText,
             VideoTotal = video is null ? 0 : 1,
             VideoDone = video is { IsCompleted: true } ? 1 : 0,
+            DecidedCount = video is { IsTrimFinished: true } ? 1 : 0,
             ClipCount = clips.Count,
             ExportedCount = exported,
             PendingClipCount = clips.Count - exported,
@@ -295,7 +318,10 @@ public sealed class TaskBoardService
             CutStatusText = cutText ?? video?.Status.ToDisplayText(),
             ClipText = clips.Count == 0 ? "还没有片段" : $"片段 {clips.Count} 个 · 已导出 {exported} 个",
             ErrorMessage = task.Status == DownloadStatus.Failed ? (task.ErrorMessage ?? "下载失败")
-                : (video?.ErrorMessage ?? null),
+                : (video is { IsTrimFinished: true, IsCompleted: false } && !string.IsNullOrWhiteSpace(video.ErrorMessage) ? video.ErrorMessage : null),
+            OutputDirectory = video is { IsCompleted: true } && !string.IsNullOrWhiteSpace(video.OutputFilePath)
+                ? Path.GetDirectoryName(video.OutputFilePath) : null,
+            CanConfirmProcess = video is { IsTrimFinished: true },
             CreatedAt = task.CreatedAt,
             LastAccessedAt = task.UpdatedAt,
             ActionText = status == ProjectTaskStatus.Completed ? "查看" : (status is ProjectTaskStatus.DownloadFailed or ProjectTaskStatus.Downloading ? "查看进度" : "继续处理"),

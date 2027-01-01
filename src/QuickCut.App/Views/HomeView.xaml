@@ -74,6 +74,7 @@
         </Style>
     </UserControl.Resources>
 
+    <Grid>
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
         <Grid MaxWidth="1180" Margin="36,24,36,32" HorizontalAlignment="Stretch">
             <StackPanel>
@@ -291,14 +292,26 @@
                                             <TextBlock Text="{Binding LastAccessedText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
                                         </StackPanel>
 
+                                        <TextBlock Text="{Binding OutputText}" FontSize="11.5" Foreground="{DynamicResource SuccessBrush}" Margin="0,6,0,0"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding OutputText}"
+                                                   Visibility="{Binding HasOutput, Converter={StaticResource BoolToVis}}" />
                                         <TextBlock Text="{Binding ErrorMessage}" FontSize="11.5" Foreground="{DynamicResource DangerBrush}" Margin="0,6,0,0"
                                                    TextTrimming="CharacterEllipsis" ToolTip="{Binding ErrorMessage}"
                                                    Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
                                     </StackPanel>
 
                                     <!-- 操作按钮 -->
-                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" MinWidth="112">
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" MinWidth="132">
                                         <Button Style="{StaticResource PrimaryButtonStyle}" Height="36" Padding="14,0" FontSize="12.5"
+                                                Command="{Binding DataContext.ConfirmProcessCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}" ToolTip="选择输出文件夹，把该任务所有已粗剪视频一次性输出到这里"
+                                                Visibility="{Binding CanConfirmProcess, Converter={StaticResource BoolToVis}}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding ConfirmProcessText}" Margin="7,0,0,0" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource SecondaryButtonStyle}" Height="32" Padding="12,0" FontSize="12" Margin="0,6,0,0"
                                                 Command="{Binding DataContext.ContinueTaskCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 CommandParameter="{Binding}" ToolTip="继续处理该任务">
                                             <StackPanel Orientation="Horizontal">
@@ -344,4 +357,34 @@
             </StackPanel>
         </Grid>
     </ScrollViewer>
+
+        <!-- 确认处理进度遮罩（所有输出统一写入用户选择的文件夹） -->
+        <Grid Panel.ZIndex="20" Visibility="{Binding IsExporting, Converter={StaticResource BoolToVis}}">
+            <Border Background="{DynamicResource OverlayBackdropBrush}" />
+            <Border Style="{StaticResource CardBorderStyle}" Width="560" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="28,24">
+                <StackPanel>
+                    <TextBlock Text="{Binding ExportTitle}" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="{Binding ExportDetail}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,10,0,0"
+                               TextTrimming="CharacterEllipsis" ToolTip="{Binding ExportDetail}" />
+                    <controls:SmoothProgressBar Value="{Binding ExportPercent, Mode=OneWay}" Maximum="100" Height="10" Margin="0,18,0,0" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- 确认处理结果 -->
+        <Border Panel.ZIndex="25" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,16,0,0" MaxWidth="900"
+                Background="{DynamicResource Surface2Brush}" BorderBrush="{Binding ExportResultBrush}" BorderThickness="1.2"
+                CornerRadius="12" Padding="14,12" Visibility="{Binding HasExportResult, Converter={StaticResource BoolToVis}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding ExportResultMessage}" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}"
+                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Style="{StaticResource GhostButtonStyle}" Height="28" Padding="10,0" Margin="12,0,0,0"
+                        Content="关闭" Command="{Binding CloseExportResultCommand}" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+    </Grid>
 </UserControl>

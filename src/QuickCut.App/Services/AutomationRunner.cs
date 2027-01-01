@@ -569,37 +569,15 @@ public sealed class AutomationRunner
             await ShotAsync("online_08_clip_added");
         }
 
-        // ---------- 导出（与本地视频完全一致的 Stream Copy 导出）----------
-        await FireAsync(() => cut.DropOriginalCommand.Execute(null));
-        await WaitUntilAsync(() => cut.IsExporting || cut.ShowToast || cut.ShowExportResult, 8000, "开始导出", reportTimeout: false);
-        bool exported = await WaitUntilAsync(() => !cut.IsExporting && (cut.ShowToast || cut.ShowExportResult), 120000, "在线视频导出完成");
-        Check(exported && cut.Clips.Count == 1 && cut.Clips[0].Clip.IsExported, "导出成功：" + (cut.ToastText.Length > 0 ? cut.ToastText : cut.StatusMessage));
+        // ---------- 记录决定（不立即输出），再到首页「确认处理」统一输出 ----------
+        await SetDecisionAsync(false, "online_09_decision");
+        Check(cut.CurrentVideo is not null && cut.CurrentVideo.ResultKind == VideoResultKind.Trimmed && !cut.CurrentVideo.IsCompleted,
+            "在线视频只记录放弃决定，尚未输出文件");
         string exportDir = string.IsNullOrWhiteSpace(online.OutputDirectory) ? Path.Combine(_vm.DataDirectory, "Exports") : online.OutputDirectory;
-        string exportedFile = cut.Clips.Count > 0 ? Path.Combine(exportDir, cut.Clips[0].Clip.FileName) : "";
-        Check(exportedFile.Length > 0 && File.Exists(exportedFile) && new FileInfo(exportedFile).Length > 10_000,
-            "导出文件存在且非空：" + exportedFile);
-        Check(cut.CurrentVideo.Status == VideoStatus.Completed, "导出后视频状态 = 已处理（" + cut.CurrentVideo.Status + "）");
-        await ShotAsync("online_09_exported");
-
-        // ---------- 队列下一个：已下载直接进入；未下载先下载 ----------
-        if (secondId is not null)
-        {
-            bool next = await WaitAutoNextAsync(cut, firstVideoId, 300000);
-            Check(next, "导出完成后自动加载下一个在线视频：" + (cut.CurrentVideo?.FileName ?? "无"));
-            if (next)
-            {
-                Check(cut.CurrentVideo!.IsOnline && cut.CurrentVideo.Id != firstVideoId, "已切换到第二个在线视频（" + cut.CurrentVideo.FileName + "）");
-                bool play2 = await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 300, 12000, "第二个在线视频自动播放", reportTimeout: false);
-                Check(play2, "第二个在线视频自动播放");
-                await ShotAsync("online_10_next_video");
-            }
-        }
-        else
-        {
-            bool ended = await WaitUntilAsync(() => cut.StatusMessage.Contains("没有更多") || cut.StatusMessage.Contains("全部"), 8000, "队列结束提示", reportTimeout: false);
-            Check(ended, "单视频队列导出后结束提示：" + cut.StatusMessage);
-            await ShotAsync("online_10_queue_end");
-        }
+        await ConfirmProcessAsync(exportDir, "online_10");
+        string exportedFile = Path.Combine(exportDir, cut.Clips[0].Clip.FileName);
+        Check(File.Exists(exportedFile) && new FileInfo(exportedFile).Length > 10_000, "确认处理后输出文件存在且非空：" + exportedFile);
+        Check(_vm.Home.ExportResultMessage.Contains("处理完成"), "确认处理汇总：" + _vm.Home.ExportResultMessage.Replace("\n", " "));
     }
 
     // =====================================================================
@@ -737,6 +715,55 @@ public sealed class AutomationRunner
             await Task.Delay(200);
         }
         return false;
+    }
+
+    // ===== 新流程辅助：粗剪页只记录决定，输出统一在首页「确认处理」 =====
+    private async Task SetDecisionAsync(bool keepOriginal, string shotName)
+    {
+        var cut = _vm.Cut;
+        await FireAsync(() => (keepOriginal ? cut.KeepOriginalCommand : cut.DropOriginalCommand).Execute(null));
+        bool ok = await WaitUntilAsync(() => cut.ShowToast && !cut.IsLoadingVideo, 6000,
+            keepOriginal ? "记录保留原片段决定" : "记录放弃原片段决定");
+        Check(ok, (keepOriginal ? "保留" : "放弃") + "决定已记录：" + cut.ToastText);
+        Check(cut.ToastText.Contains("尚未输出文件"), "点击后不立即操作文件夹：" + cut.ToastText);
+        await ShotAsync(shotName);
+    }
+
+    private async Task SelectVideoAsync(string fileName)
+    {
+        var cut = _vm.Cut;
+        var row = cut.Videos.FirstOrDefault(r => string.Equals(r.Video.FileName, fileName, StringComparison.OrdinalIgnoreCase));
+        Check(row is not null, "左侧列表找到视频：" + fileName);
+        if (row is null) return;
+        await FireAsync(() => cut.SelectedVideoRow = row);
+        bool ok = await WaitUntilAsync(() => cut.CurrentVideo is not null &&
+            string.Equals(cut.CurrentVideo.FileName, fileName, StringComparison.OrdinalIgnoreCase) && !cut.IsLoadingVideo,
+            15000, "切换到 " + fileName);
+        Check(ok, "手动切换到视频：" + fileName);
+    }
+
+    private async Task ConfirmProcessAsync(string outputDir, string shotPrefix)
+    {
+        var home = _vm.Home;
+        _vm.NavigateHome();
+        await WaitUntilAsync(() => !_vm.IsCutPage, 4000, "返回首页准备确认处理");
+        await Task.Delay(400);
+        var card = home.Tasks.FirstOrDefault(c => c.CanConfirmProcess);
+        Check(card is not null, "任务卡片显示「确认处理」入口");
+        if (card is null) return;
+        DialogService.FolderPickerOverride = (_, _) => outputDir;
+        try
+        {
+            await FireAsync(() => home.ConfirmProcessCommand.Execute(card));
+            await ShotAsync(shotPrefix + "_01_progress");
+            bool done = await WaitUntilAsync(() => !home.IsExporting && home.HasExportResult, 120000, "确认处理完成");
+            Check(done, "任务统一确认处理结束：" + home.ExportResultMessage.Replace("\n", " "));
+            await ShotAsync(shotPrefix + "_02_result");
+        }
+        finally
+        {
+            DialogService.FolderPickerOverride = null;
+        }
     }
 
     // =====================================================================
@@ -987,26 +1014,13 @@ public sealed class AutomationRunner
         await Task.Delay(600);
         await ShotAsync("12_cut_before_export");
 
-        // ---------- 完成当前视频：导出全部成功 → 自动进入下一个视频 ----------
-        cut.DropOriginalCommand.Execute(null);
-        await WaitUntilAsync(() => cut.IsExporting || cut.ShowToast || cut.ShowExportResult, 5000, "点击完成当前视频后开始导出");
-        await Task.Delay(120);
-        await ShotAsync("13_export_progress");
-        await WaitUntilAsync(() => cut.ShowToast && !cut.IsExporting, 30000, "导出完成并出现成功提示");
-        Note("导出提示：" + cut.ToastText);
-        Check(cut.ToastText.Contains("全部成功") && cut.ToastText.Contains("2 个筛选片段") && cut.ToastText.Contains("trimmed"), "放弃原片段成功提示：" + cut.ToastText);
-        await ShotAsync("14_export_success_toast");
-
-        string outFile1 = Path.Combine(outputDir, "1_重庆旅游_风景_夜景_001.mp4");
-        string outFile3 = Path.Combine(outputDir, "1_重庆旅游_风景_夜景_003.mp4");
-        await WaitUntilAsync(() => File.Exists(outFile1) && File.Exists(outFile3), 4000, "输出目录出现两个导出文件");
-        Check(File.Exists(outFile1) && new FileInfo(outFile1).Length > 10_000, "导出文件存在且非空：" + Path.GetFileName(outFile1));
-        Check(File.Exists(outFile3), "导出文件存在：" + Path.GetFileName(outFile3));
-        Check(cut.Videos[0].Status == VideoStatus.Completed, "视频 1 状态 = 已处理");
-        Check(Directory.GetFiles(outputDir, "*.quickcut-tmp-*").Length == 0, "没有残留临时文件");
-
-        bool advanced = await WaitUntilAsync(() => cut.CurrentVideo is not null && cut.CurrentVideo.FileName == "2_葛仙村.mp4" && !cut.IsLoadingVideo, 12000, "自动进入下一个视频 2_葛仙村.mp4");
-        Check(advanced, "导出全部成功后自动进入下一个视频：" + (cut.CurrentVideo?.FileName ?? "无"));
+        // ---------- 视频 1：点「放弃」只记录决定，不操作文件夹 ----------
+        await SetDecisionAsync(false, "13_decision_drop_no_io");
+        Check(cut.Videos[0].Video.ResultKind == VideoResultKind.Trimmed && cut.Videos[0].Video.IsTrimFinished && !cut.Videos[0].Video.IsCompleted,
+            "视频 1 已粗剪（放弃原片段），等待确认处理");
+        Check(!Directory.Exists(outputDir), "点击放弃后不创建输出文件夹、不生成任何文件");
+        await SelectVideoAsync("2_葛仙村.mp4");
+        bool advanced = cut.CurrentVideo is not null && cut.CurrentVideo.FileName == "2_葛仙村.mp4";
         if (!advanced) return;
         await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 300, 8000, "下一个视频自动播放");
         await Task.Delay(300);
@@ -1047,24 +1061,13 @@ public sealed class AutomationRunner
                 Check(cut.Clips.Count == 1 && cut.Clips[0].FileName == "2_葛仙村_风景_001.mp4", "视频 2 片段保存修改：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
             }
         }
-        // 预先占用目标文件名
-        string conflictName = "2_葛仙村_风景_001.mp4";
-        string conflictFile = Path.Combine(outputDir, conflictName);
-        Directory.CreateDirectory(outputDir);
-        File.WriteAllText(conflictFile, "EXISTING_DO_NOT_OVERWRITE");
-        cut.DropOriginalCommand.Execute(null);
-        await WaitUntilAsync(() => cut.ShowToast && !cut.IsExporting, 30000, "视频 2 导出完成并出现成功提示");
-        Note("视频 2 导出提示：" + cut.ToastText);
-        Check(cut.ToastText.Contains("改名"), "文件名冲突时提示自动改名：" + cut.ToastText);
-        var clip2 = cut.Clips.FirstOrDefault();
-        Check(clip2 is not null && clip2.FileName == "2_葛仙村_风景_001_2.mp4", "数据库/界面中的片段文件名同步为改名后的 " + (clip2?.FileName ?? "无"));
-        await ShotAsync("17_rename_toast");
-        Check(File.ReadAllText(conflictFile) == "EXISTING_DO_NOT_OVERWRITE", "已存在的同名文件未被覆盖");
-        string renamed = Path.Combine(outputDir, "2_葛仙村_风景_001_2.mp4");
-        Check(File.Exists(renamed) && new FileInfo(renamed).Length > 10_000, "冲突时自动追加后缀生成：" + Path.GetFileName(renamed));
-
-        advanced = await WaitUntilAsync(() => cut.CurrentVideo is not null && cut.CurrentVideo.FileName == "3_山城步道.mov" && !cut.IsLoadingVideo, 12000, "自动进入 3_山城步道.mov");
-        Check(advanced, "视频 2 完成后自动进入 3_山城步道.mov");
+        // 保留 / 放弃可以重复点、随意切换，每次都不碰文件夹
+        await SetDecisionAsync(true, "17_decision_keep");
+        Check(cut.Videos[1].Video.ResultKind == VideoResultKind.FullSaved, "切到「保留原片段」");
+        await SetDecisionAsync(false, "17_decision_drop_again");
+        Check(cut.Videos[1].Video.ResultKind == VideoResultKind.Trimmed, "再切回「放弃原片段」（可重复切换）");
+        Check(!Directory.Exists(outputDir), "反复切换决定过程中依然没有输出文件夹");
+        await SelectVideoAsync("3_山城步道.mov");
 
         // ---------- 视频 3（MOV）：导出失败 → 结果面板 → 修复后重新导出成功 ----------
         await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 300, 8000, "视频 3 自动播放");
@@ -1076,47 +1079,16 @@ public sealed class AutomationRunner
         }, "18_mov_confirm");
         Check(added3 && cut.Clips.Count == 1 && cut.Clips[0].FileName == "3_山城步道_风景_001.mov", "MOV 片段加入：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
 
-        // 让输出目录不可用：把目录挪走，并在原路径放一个同名文件
-        string outputBak = outputDir + "_bak";
-        if (Directory.Exists(outputBak)) Directory.Delete(outputBak, true);
-        Directory.Move(outputDir, outputBak);
-        File.WriteAllText(outputDir, "blocker");
-        cut.DropOriginalCommand.Execute(null);
-        bool failedShown = await WaitUntilAsync(() => cut.ShowExportResult && !cut.IsExporting, 20000, "导出失败后显示结果面板");
-        Check(failedShown, "输出目录不可用 → 导出失败并显示结果面板");
-        Check(cut.ExportFailures.Count == 1 && cut.RemainingFailedCount == 1, $"结果面板列出失败片段 {cut.ExportFailures.Count} 个");
-        Check(cut.ExportResultSummary.Contains("失败 1"), "结果面板汇总：" + cut.ExportResultSummary.Replace("\n", " "));
-        Check(cut.Videos[2].Status == VideoStatus.InProgress && cut.Videos[2].ResultKind == VideoResultKind.None, "视频 3 保持未完成（处理中），未因点击完成就标记成功：" + cut.Videos[2].Status);
-        Check(!File.Exists(Path.Combine(outputDir, "3_山城步道_风景_001.mov")), "失败时不生成伪成功文件");
-        Check(cut.Clips.Count == 1 && cut.Clips[0].Status == ClipExportStatus.Failed && cut.Clips[0].HasError, "片段状态 = 导出失败，带具体错误原因：" + cut.Clips[0].ErrorText);
-        await ShotAsync("19_export_failed_result");
+        await SetDecisionAsync(false, "19_decision_mov");
+        await SelectVideoAsync("4_无音轨.mp4");
 
-        // 修复输出目录后点击“重新导出未成功的片段”
-        File.Delete(outputDir);
-        Directory.Move(outputBak, outputDir);
-        cut.RetryAllFailedCommand.Execute(null);
-        await WaitUntilAsync(() => cut.IsExporting || cut.ShowToast, 5000, "重新导出开始");
-        await WaitUntilAsync(() => cut.ShowToast && !cut.IsExporting && !cut.ShowExportResult, 30000, "重新导出成功");
-        Note("重新导出提示：" + cut.ToastText);
-        Check(cut.ToastText.Contains("全部成功"), "重试后全部成功：" + cut.ToastText);
-        string outFileMov = Path.Combine(outputDir, "3_山城步道_风景_001.mov");
-        Check(File.Exists(outFileMov) && new FileInfo(outFileMov).Length > 10_000, "MOV 片段导出成功：" + Path.GetFileName(outFileMov));
-        Check(cut.Videos[2].Status == VideoStatus.Completed, "重试成功后视频 3 状态更新为已处理（" + cut.Videos[2].Status + "）");
-
-        advanced = await WaitUntilAsync(() => cut.CurrentVideo is not null && cut.CurrentVideo.FileName == "4_无音轨.mp4" && !cut.IsLoadingVideo, 12000, "自动进入 4_无音轨.mp4");
-        Check(advanced, "视频 3 完成后自动进入 4_无音轨.mp4");
-
-        // ---------- 视频 4（无音轨）：无筛选片段点「放弃」→ 原视频留在原文件夹、新文件夹不产生文件，仍标记粗剪完成（trimmed）→ 自动下一个 ----------
+        // ---------- 视频 4（无音轨）：无筛选片段点「放弃」→ 记录决定，原视频留原位 ----------
         await Task.Delay(500);
-        int beforeCount4 = Directory.GetFiles(outputDir).Length;
-        await FireAsync(() => cut.DropOriginalCommand.Execute(null));
-        bool dropped4 = await WaitUntilAsync(() => cut.Videos[3].Status == VideoStatus.Completed && !cut.IsExporting, 10000, "无片段点放弃后标记粗剪完成");
-        Check(dropped4 && cut.Videos[3].ResultKind == VideoResultKind.Trimmed, "无筛选片段点放弃 → 标记 trimmed（粗剪完成）");
-        Check(Directory.GetFiles(outputDir).Length == beforeCount4, "放弃且无筛选片段时新文件夹不产生任何文件");
+        await SetDecisionAsync(false, "21_drop_no_clips_toast");
+        Check(cut.Videos[3].Video.ResultKind == VideoResultKind.Trimmed && cut.Videos[3].Video.IsTrimFinished,
+            "无筛选片段点放弃 → 已粗剪（trimmed 决定）");
         Check(File.Exists(Path.Combine(mediaDir, "4_无音轨.mp4")), "原视频仍留在原文件夹原位");
-        await ShotAsync("21_drop_no_clips_toast");
-        advanced = await WaitUntilAsync(() => cut.CurrentVideo is not null && cut.CurrentVideo.FileName == "5_变帧率.mp4" && !cut.IsLoadingVideo, 12000, "自动进入 5_变帧率.mp4");
-        Check(advanced, "放弃原片段后自动进入下一个 5_变帧率.mp4");
+        await SelectVideoAsync("5_变帧率.mp4");
 
         // ---------- 视频 5（VFR 变帧率）：逐帧 + 导出后全部完成 ----------
         await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 300, 8000, "视频 5 自动播放");
@@ -1140,20 +1112,10 @@ public sealed class AutomationRunner
             foreach (var c in cvm.VisibleTags) c.IsSelected = c.Name == "风景";
         });
         Check(added5 && cut.Clips.Count == 1, "VFR 视频片段加入：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
-        cut.DropOriginalCommand.Execute(null);
-        await WaitUntilAsync(() => cut.ShowToast && !cut.IsExporting, 30000, "VFR 片段导出完成");
-        Note("视频 5 导出提示：" + cut.ToastText);
-        Check(cut.ToastText.Contains("即将进入下一个视频"), "非最后一个视频导出完成后提示进入下一个：" + cut.ToastText);
-        string outFileVfr = Path.Combine(outputDir, "5_变帧率_风景_001.mp4");
-        Check(File.Exists(outFileVfr) && new FileInfo(outFileVfr).Length > 10_000, "VFR 片段导出文件存在：" + Path.GetFileName(outFileVfr));
-        await ShotAsync("24_vfr_export_done");
-        Check(cut.Videos.Take(5).All(v => v.Status == VideoStatus.Completed), "前 5 个视频均为已处理状态：" + string.Join(",", cut.Videos.Select(v => v.Status)));
-        Check(cut.Clips.Count == 1 && cut.Clips[0].Status == ClipExportStatus.Exported, "VFR 片段状态 = 已导出");
-
-        // ---------- 视频 6（MKV）：自然排序 10 排在 5 之后；MKV 流复制导出 → 全部完成 ----------
-        advanced = await WaitUntilAsync(() => cut.CurrentVideo is not null && cut.CurrentVideo.FileName == "10_夜景素材.mkv" && !cut.IsLoadingVideo, 12000, "自然排序进入 10_夜景素材.mkv");
-        Check(advanced, "VFR 视频完成后自动进入 10_夜景素材.mkv（自然排序 5 在 10 之前）：" + (cut.CurrentVideo?.FileName ?? "无"));
-        if (!advanced) return;
+        await SetDecisionAsync(false, "24_vfr_decision");
+        await SelectVideoAsync("10_夜景素材.mkv");
+        Check(cut.CurrentVideo is not null && cut.CurrentVideo.FileName == "10_夜景素材.mkv",
+            "自然排序 10_夜景素材.mkv 排在 5_变帧率.mp4 之后");
         await WaitUntilAsync(() => cut.IsPlaying && cut.CurrentTimeMs > 300, 8000, "视频 6 自动播放");
         Key(VK_SPACE);
         await WaitUntilAsync(() => !cut.IsPlaying, 3000, "暂停视频 6");
@@ -1162,21 +1124,23 @@ public sealed class AutomationRunner
             foreach (var c in cvm.VisibleTags) c.IsSelected = c.Name == "夜景";
         }, "24b_mkv_confirm");
         Check(added6 && cut.Clips.Count == 1 && cut.Clips[0].FileName == "10_夜景素材_夜景_001.mkv", "MKV 片段加入（扩展名沿用原视频）：" + (cut.Clips.Count > 0 ? cut.Clips[0].FileName : "无"));
-        cut.DropOriginalCommand.Execute(null);
-        await WaitUntilAsync(() => cut.ShowToast && !cut.IsExporting, 30000, "MKV 片段导出完成");
-        Note("视频 6 导出提示：" + cut.ToastText);
-        Check(cut.ToastText.Contains("全部视频已处理完成"), "最后一个视频导出完成后提示全部处理完成：" + cut.ToastText);
-        string outFileMkv = Path.Combine(outputDir, "10_夜景素材_夜景_001.mkv");
-        Check(File.Exists(outFileMkv) && new FileInfo(outFileMkv).Length > 10_000, "MKV 片段导出文件存在：" + Path.GetFileName(outFileMkv));
-        await ShotAsync("24_all_done_toast");
-        Check(cut.Videos.All(v => v.Status == VideoStatus.Completed), "6 个视频全部为已处理状态：" + string.Join(",", cut.Videos.Select(v => v.Status)));
-        Check(cut.Clips.Count == 1 && cut.Clips[0].Status == ClipExportStatus.Exported, "MKV 片段状态 = 已导出");
+        await SetDecisionAsync(false, "24_all_decisions_done");
+        Check(cut.Videos.Count == 6 && cut.Videos.All(v => v.Video.IsTrimFinished), "6 个视频全部已粗剪（做出保留/放弃决定）");
+        Check(!Directory.Exists(outputDir), "粗剪全过程不创建输出文件夹，全部输出留到确认处理");
 
-        // ---------- 返回首页：统计刷新 ----------
-        _vm.NavigateHome();
-        await WaitUntilAsync(() => !_vm.IsCutPage, 3000, "返回首页");
+        // ---------- 返回首页：点「确认处理」选择输出文件夹，一次性输出 ----------
+        await ConfirmProcessAsync(outputDir, "24_confirm_process");
+        string outFile1 = Path.Combine(outputDir, "1_重庆旅游_风景_夜景_001.mp4");
+        string outFile3 = Path.Combine(outputDir, "1_重庆旅游_风景_夜景_003.mp4");
+        string outFileMov = Path.Combine(outputDir, "3_山城步道_风景_001.mov");
+        string outFileVfr = Path.Combine(outputDir, "5_变帧率_风景_001.mp4");
+        string outFileMkv = Path.Combine(outputDir, "10_夜景素材_夜景_001.mkv");
+        foreach (var f in new[] { outFile1, outFile3, outFileMov, outFileVfr, outFileMkv })
+            Check(File.Exists(f) && new FileInfo(f).Length > 10_000, "统一输出文件存在且非空：" + Path.GetFileName(f));
+        Check(Directory.GetFiles(outputDir, "*.quickcut-tmp-*").Length == 0, "没有残留临时文件");
+        Check(File.Exists(Path.Combine(mediaDir, "1_重庆旅游.mp4")) && File.Exists(Path.Combine(mediaDir, "10_夜景素材.mkv")),
+            "所有原视频仍留在原文件夹");
         await Task.Delay(700);
-        Check(home.PendingCount == 0 && home.ProcessedCount == 6, $"首页统计刷新：待处理 {home.PendingCount} / 已处理 {home.ProcessedCount} / 片段 {home.ClipCount}");
         Check(home.ClipCount == 6, $"已确认片段总数 = {home.ClipCount}（期望 6）");
         await ShotAsync("25_home_completed");
 
@@ -1421,42 +1385,28 @@ public sealed class AutomationRunner
         }
         Check(cut.Clips.Count == 4, $"长视频上确认 4 个片段：{cut.Clips.Count}");
 
-        await FireAsync(() => cut.DropOriginalCommand.Execute(null));
-        bool exporting = await WaitUntilAsync(() => cut.IsExporting, 4000, "开始批量导出");
-        if (!exporting) return;
-        await Task.Delay(150);
-        await ShotAsync("cancel_02_exporting");
-        Check(cut.CanCancelExport, "导出进行中允许取消");
-        await FireAsync(() => cut.CancelExportCommand.Execute(null));
-        bool stopped = await WaitUntilAsync(() => !cut.IsExporting && cut.ShowExportResult, 15000, "取消后导出结束并显示结果面板");
-        Check(stopped, "取消导出后停止并显示结果面板");
-        if (!stopped) return;
-        Check(cut.ExportResultTitle.Contains("取消"), "结果面板标题 = 导出已取消：" + cut.ExportResultTitle);
-        Note("取消结果汇总：" + cut.ExportResultSummary.Replace("\n", " "));
-        Check(cut.ExportResultSummary.Contains("取消"), "结果汇总包含取消数量：" + cut.ExportResultSummary);
-        var exported = cut.Clips.Where(c => c.Status == ClipExportStatus.Exported).ToList();
-        var cancelled = cut.Clips.Where(c => c.Status == ClipExportStatus.Cancelled).ToList();
-        Check(exported.Count + cancelled.Count == 4 && cancelled.Count >= 1, $"取消后片段状态：已成功 {exported.Count} · 已取消 {cancelled.Count}");
-        Check(cut.Videos[0].Status == VideoStatus.InProgress && cut.Videos[0].ResultKind == VideoResultKind.None, "取消后视频保持未完成（处理中）：" + cut.Videos[0].Status);
-        Check(Directory.GetFiles(outputDir, "*quickcut-tmp*").Length == 0, "取消后不残留任何临时文件");
+        await SetDecisionAsync(false, "cancel_02_decision");
+        Check(cut.Clips.Count == 4 && cut.Videos[0].Video.IsTrimFinished && !cut.Videos[0].Video.IsCompleted,
+            "4 个片段已标记，视频只记录决定、尚未输出");
+        Check(!Directory.Exists(outputDir), "点决定后不创建输出文件夹");
+
+        // ---------- 首页「确认处理」：先制造输出目录不可用，验证失败保持未完成；修复后重试成功 ----------
+        File.WriteAllText(outputDir, "blocker");
+        await ConfirmProcessAsync(outputDir, "cancel_03_confirm_fail");
+        Check(home.ExportResultMessage.Contains("无法创建输出文件夹") || home.ExportResultMessage.Contains("失败"),
+            "输出路径被同名文件占用 → 确认处理提示失败：" + home.ExportResultMessage.Replace("\n", " "));
+        Check(!Directory.Exists(outputDir), "失败时没有生成伪成功文件或目录");
+
+        File.Delete(outputDir);
+        await FireAsync(() => home.ConfirmProcessCommand.Execute(home.Tasks.FirstOrDefault(c => c.CanConfirmProcess)));
+        bool retried = await WaitUntilAsync(() => !home.IsExporting && home.HasExportResult, 120000, "修复输出路径后重新确认处理");
+        Check(retried && home.ExportResultMessage.Contains("处理完成"), "重试后输出全部成功：" + home.ExportResultMessage.Replace("\n", " "));
+        Check(Directory.GetFiles(outputDir, "*.quickcut-tmp-*").Length == 0, "完成后不残留任何临时文件");
         foreach (var c in cut.Clips)
         {
             string path = Path.Combine(outputDir, c.FileName);
-            if (c.Status == ClipExportStatus.Exported)
-                Check(File.Exists(path) && new FileInfo(path).Length > 1000, $"已成功导出的片段完整保留：{c.FileName}");
-            else
-                Check(!File.Exists(path), $"未完成/已取消的片段不生成文件：{c.FileName}");
+            Check(File.Exists(path) && new FileInfo(path).Length > 1000, "输出文件完整存在：" + c.FileName);
         }
-        await ShotAsync("cancel_03_result");
-
-        // 重新导出剩余片段
-        await FireAsync(() => cut.RetryAllFailedCommand.Execute(null));
-        await WaitUntilAsync(() => cut.IsExporting || cut.ShowToast, 5000, "重新导出开始", reportTimeout: false);
-        bool retried = await WaitUntilAsync(() => !cut.IsExporting && cut.ShowToast, 40000, "重新导出剩余片段完成");
-        Note("重新导出提示：" + cut.ToastText);
-        Check(retried && cut.ToastText.Contains("全部成功"), "重试剩余片段全部成功：" + cut.ToastText);
-        Check(cut.Clips.All(c => c.Status == ClipExportStatus.Exported), "重试后 4 个片段全部为已导出");
-        Check(cut.Videos[0].Status == VideoStatus.Completed, "重试成功后视频状态 = 已处理");
         await ShotAsync("cancel_04_retry_done");
     }
 
@@ -1698,7 +1648,7 @@ public sealed class AutomationRunner
         var after = Directory.GetFiles(mediaDir).OrderBy(f => f, StringComparer.Ordinal).ToList();
         Check(before.SequenceEqual(after), "扫描/进入粗剪后原始文件夹保持原样，没有任何文件被删除、移动或重命名");
         string derivedOutput = Path.Combine(Path.GetDirectoryName(mediaDir)!, Path.GetFileName(mediaDir) + "_处理后");
-        Check(Directory.Exists(derivedOutput), "输出目录自动创建为同级「原文件夹名称_处理后」：" + derivedOutput);
+        Check(!Directory.Exists(derivedOutput), "粗剪阶段不创建输出目录，留到任务列表「确认处理」时由用户选择：" + derivedOutput);
     }
 
     // =====================================================================

@@ -146,6 +146,8 @@ public sealed class QuickCutRepository : IQuickCutRepository
             platform TEXT NULL,
             task_id TEXT NULL,
             result_type TEXT NOT NULL DEFAULT 'none',
+            exported_result_type TEXT NOT NULL DEFAULT 'none',
+            exported_at TEXT NULL,
             output_file_path TEXT NULL,
             completed_at TEXT NULL,
             source_mtime_utc INTEGER NOT NULL DEFAULT 0
@@ -239,6 +241,7 @@ public sealed class QuickCutRepository : IQuickCutRepository
             await using var r = await info.ExecuteReaderAsync(ct);
             while (await r.ReadAsync(ct)) existing.Add(r.GetString(1));
         }
+        bool exportedColumnAdded = false;
         foreach (var (name, ddl) in new[]
                  {
                      ("source", "ALTER TABLE videos ADD COLUMN source TEXT NOT NULL DEFAULT 'local'"),
@@ -248,13 +251,24 @@ public sealed class QuickCutRepository : IQuickCutRepository
                      ("result_type", "ALTER TABLE videos ADD COLUMN result_type TEXT NOT NULL DEFAULT 'none'"),
                      ("output_file_path", "ALTER TABLE videos ADD COLUMN output_file_path TEXT NULL"),
                      ("completed_at", "ALTER TABLE videos ADD COLUMN completed_at TEXT NULL"),
-                     ("source_mtime_utc", "ALTER TABLE videos ADD COLUMN source_mtime_utc INTEGER NOT NULL DEFAULT 0")
+                     ("source_mtime_utc", "ALTER TABLE videos ADD COLUMN source_mtime_utc INTEGER NOT NULL DEFAULT 0"),
+                     ("exported_result_type", "ALTER TABLE videos ADD COLUMN exported_result_type TEXT NOT NULL DEFAULT 'none'"),
+                     ("exported_at", "ALTER TABLE videos ADD COLUMN exported_at TEXT NULL")
                  })
         {
             if (existing.Contains(name)) continue;
             await using var alter = conn.CreateCommand();
             alter.CommandText = ddl;
             await alter.ExecuteNonQueryAsync(ct);
+            if (name == "exported_result_type") exportedColumnAdded = true;
+        }
+        // 旧版本（≤1.3.8）点「保留 / 放弃」即同步导出成功：升级时把这些已完成记录视为「已导出」，
+        // 决定（result_type）保留不动，之后由重扫/确认处理复核输出文件是否仍存在。
+        if (exportedColumnAdded)
+        {
+            await using var backfill = conn.CreateCommand();
+            backfill.CommandText = "UPDATE videos SET exported_result_type = result_type, exported_at = COALESCE(completed_at, updated_at) WHERE result_type <> 'none'";
+            await backfill.ExecuteNonQueryAsync(ct);
         }
         // 依赖 task_id 列的索引必须在补列之后创建（旧库升级路径）
         await using (var idx = conn.CreateCommand())
@@ -357,7 +371,7 @@ public sealed class QuickCutRepository : IQuickCutRepository
                width, height, avg_fps, nominal_fps, is_vfr, file_size_bytes, status, playback_position_ms,
                in_point_ms, out_point_ms, next_clip_number, error_message, updated_at,
                source, online_task_id, platform, task_id,
-               result_type, output_file_path, completed_at, source_mtime_utc
+               result_type, exported_result_type, exported_at, output_file_path, completed_at, source_mtime_utc
         FROM videos
         """;
 
@@ -390,9 +404,11 @@ public sealed class QuickCutRepository : IQuickCutRepository
         Platform = r.IsDBNull(24) ? null : r.GetString(24),
         TaskId = r.IsDBNull(25) ? null : r.GetString(25),
         ResultKind = r.IsDBNull(26) ? VideoResultKind.None : ClipExportStatusExtensions.ParseResultKey(r.GetString(26)),
-        OutputFilePath = r.IsDBNull(27) ? null : r.GetString(27),
-        CompletedAt = ParseNullableDate(r.IsDBNull(28) ? null : r.GetString(28)),
-        SourceModifiedUtcTicks = r.IsDBNull(29) ? 0 : r.GetInt64(29)
+        ExportedResultKind = r.IsDBNull(27) ? VideoResultKind.None : ClipExportStatusExtensions.ParseResultKey(r.GetString(27)),
+        ExportedAt = ParseNullableDate(r.IsDBNull(28) ? null : r.GetString(28)),
+        OutputFilePath = r.IsDBNull(29) ? null : r.GetString(29),
+        CompletedAt = ParseNullableDate(r.IsDBNull(30) ? null : r.GetString(30)),
+        SourceModifiedUtcTicks = r.IsDBNull(31) ? 0 : r.GetInt64(31)
     };
 
     public async Task<IReadOnlyList<VideoItem>> GetVideosAsync(VideoSource source = VideoSource.Local, CancellationToken ct = default)
@@ -442,10 +458,10 @@ public sealed class QuickCutRepository : IQuickCutRepository
             INSERT INTO videos (id, file_path, file_name, base_name, extension, sort_index, duration_ms, video_codec, audio_codec,
                 width, height, avg_fps, nominal_fps, is_vfr, file_size_bytes, status, playback_position_ms, in_point_ms, out_point_ms,
                 next_clip_number, error_message, updated_at, source, online_task_id, platform, task_id,
-                result_type, output_file_path, completed_at, source_mtime_utc)
+                result_type, exported_result_type, exported_at, output_file_path, completed_at, source_mtime_utc)
             VALUES ($id, $path, $fileName, $base, $ext, $sort, $dur, $vc, $ac, $w, $h, $avgFps, $nomFps, $vfr, $size, $status,
                 $pos, $inp, $outp, $next, $err, $now, $source, $taskId, $platform, $taskIdLocal,
-                $resultType, $outputPath, $completedAt, $sourceMtime)
+                $resultType, $exportedResultType, $exportedAt, $outputPath, $completedAt, $sourceMtime)
             """;
         AddVideoParams(cmd, v);
         await cmd.ExecuteNonQueryAsync(ct);
@@ -480,6 +496,8 @@ public sealed class QuickCutRepository : IQuickCutRepository
         cmd.Parameters.AddWithValue("$platform", (object?)v.Platform ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$taskIdLocal", (object?)v.TaskId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$resultType", v.ResultKind.ToKey());
+        cmd.Parameters.AddWithValue("$exportedResultType", v.ExportedResultKind.ToKey());
+        cmd.Parameters.AddWithValue("$exportedAt", (object?)DateText(v.ExportedAt) ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$outputPath", (object?)v.OutputFilePath ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$completedAt", (object?)DateText(v.CompletedAt) ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$sourceMtime", v.SourceModifiedUtcTicks);
@@ -495,7 +513,8 @@ public sealed class QuickCutRepository : IQuickCutRepository
                 nominal_fps = $nomFps, is_vfr = $vfr, file_size_bytes = $size, status = $status, playback_position_ms = $pos,
                 in_point_ms = $inp, out_point_ms = $outp, next_clip_number = $next, error_message = $err, updated_at = $now,
                 source = $source, online_task_id = $taskId, platform = $platform, task_id = $taskIdLocal,
-                result_type = $resultType, output_file_path = $outputPath, completed_at = $completedAt,
+                result_type = $resultType, exported_result_type = $exportedResultType, exported_at = $exportedAt,
+                output_file_path = $outputPath, completed_at = $completedAt,
                 source_mtime_utc = $sourceMtime
             WHERE id = $id
             """;

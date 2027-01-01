@@ -22,6 +22,7 @@ public sealed class HomeViewModel : ObservableObject
     private readonly IDialogService _dialogs;
     private readonly IQuickCutRepository _repo;
     private readonly TaskBoardService _board;
+    private readonly TaskExportService _taskExporter;
     private readonly IThumbnailService _thumbnails;
     private readonly ConcurrentDictionary<string, byte> _coverLoading = new(StringComparer.OrdinalIgnoreCase);
 
@@ -42,12 +43,13 @@ public sealed class HomeViewModel : ObservableObject
     private string _ffmpegText = "正在检测 FFmpeg…";
     private bool _ffmpegOk;
 
-    public HomeViewModel(MainViewModel owner, IDialogService dialogs, IQuickCutRepository repo, TaskBoardService board, IThumbnailService thumbnails)
+    public HomeViewModel(MainViewModel owner, IDialogService dialogs, IQuickCutRepository repo, TaskBoardService board, TaskExportService taskExporter, IThumbnailService thumbnails)
     {
         _owner = owner;
         _dialogs = dialogs;
         _repo = repo;
         _board = board;
+        _taskExporter = taskExporter;
         _thumbnails = thumbnails;
 
         BrowseInputCommand = new RelayCommand(BrowseInput);
@@ -66,6 +68,8 @@ public sealed class HomeViewModel : ObservableObject
         ContinueTaskCommand = new AsyncRelayCommand<TaskCardViewModel>(c => c is null ? Task.CompletedTask : _owner.ContinueTaskAsync(c), c => c is not null && !IsBusy, ex => SetError("无法继续任务：" + ex.Message));
         AbandonTaskCommand = new AsyncRelayCommand<TaskCardViewModel>(c => c is null ? Task.CompletedTask : _owner.AbandonTaskAsync(c), c => c is not null && !IsBusy, ex => SetError("放弃任务失败：" + ex.Message));
         DeleteTaskCommand = new AsyncRelayCommand<TaskCardViewModel>(c => c is null ? Task.CompletedTask : _owner.DeleteTaskAsync(c), c => c is not null && !IsBusy, ex => SetError("删除任务失败：" + ex.Message));
+        ConfirmProcessCommand = new AsyncRelayCommand<TaskCardViewModel>(c => c is null ? Task.CompletedTask : ConfirmProcessAsync(c), c => c is not null && !IsBusy && !IsExporting, ex => SetError("确认处理失败：" + ex.Message));
+        CloseExportResultCommand = new RelayCommand(() => HasExportResult = false);
         SetFilterCommand = new RelayCommand<string>(SetFilter);
     }
 
@@ -196,6 +200,126 @@ public sealed class HomeViewModel : ObservableObject
         set => SetProperty(ref _isNewTaskMenuOpen, value);
     }
 
+    // ===== 确认处理（任务级统一输出）=====
+    private bool _isExporting;
+    public bool IsExporting
+    {
+        get => _isExporting;
+        private set { if (SetProperty(ref _isExporting, value)) CommandManager.InvalidateRequerySuggested(); }
+    }
+    private double _exportPercent;
+    public double ExportPercent { get => _exportPercent; private set => SetProperty(ref _exportPercent, value); }
+    private string _exportTitle = "";
+    public string ExportTitle { get => _exportTitle; private set => SetProperty(ref _exportTitle, value); }
+    private string _exportDetail = "";
+    public string ExportDetail { get => _exportDetail; private set => SetProperty(ref _exportDetail, value); }
+    private bool _hasExportResult;
+    public bool HasExportResult
+    {
+        get => _hasExportResult;
+        private set { if (SetProperty(ref _hasExportResult, value)) { OnPropertyChanged(nameof(ExportResultIsSuccess)); OnPropertyChanged(nameof(ExportResultBrush)); } }
+    }
+    private string _exportResultMessage = "";
+    public string ExportResultMessage
+    {
+        get => _exportResultMessage;
+        private set { if (SetProperty(ref _exportResultMessage, value)) { OnPropertyChanged(nameof(ExportResultIsSuccess)); OnPropertyChanged(nameof(ExportResultBrush)); } }
+    }
+    public bool ExportResultIsSuccess => _exportResultMessage.StartsWith("处理完成", StringComparison.Ordinal);
+    public System.Windows.Media.Brush ExportResultBrush => ExportResultIsSuccess
+        ? System.Windows.Application.Current?.TryFindResource("SuccessBrush") as System.Windows.Media.Brush
+          ?? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Colors.LightGreen)
+        : System.Windows.Application.Current?.TryFindResource("WarningBrush") as System.Windows.Media.Brush
+          ?? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Colors.Orange);
+
+
+    /// <summary>
+    /// 任务列表随时可点「确认处理」：弹框选择输出文件夹，把该任务中所有已做「保留 / 放弃」决定的视频
+    /// 的输出文件一次性生成到这个文件夹。只写输出文件夹，绝不触碰原始视频。
+    /// </summary>
+    private async Task ConfirmProcessAsync(TaskCardViewModel? card)
+    {
+        var item = card?.Item;
+        if (item is null || IsExporting) return;
+        var videos = await LoadTaskVideosAsync(item);
+        var decided = videos.Where(v => v.IsTrimFinished).OrderBy(v => v.SortIndex).ToList();
+        if (decided.Count == 0)
+        {
+            SetError("这个任务还没有视频点过「保留 / 放弃」，请先进入任务完成粗剪。");
+            return;
+        }
+        ClearError();
+
+        string suggested = !item.IsOnline && !string.IsNullOrWhiteSpace(item.Subtitle)
+            ? PathSafety.BuildProcessedDirectory(item.Subtitle)
+            : "";
+        if (string.IsNullOrWhiteSpace(suggested)) suggested = _owner.Settings.DefaultOutputDirectory;
+        string? picked = _dialogs.PickFolder("选择输出文件夹（所有输出文件统一输出到这里）", suggested);
+        if (string.IsNullOrWhiteSpace(picked)) return;
+        string outDir = PathSafety.NormalizeDirectory(picked!);
+
+        if (!item.IsOnline)
+        {
+            var validation = PathSafety.ValidateInputOutput(item.Subtitle, outDir);
+            if (!validation.IsValid)
+            {
+                SetError("输出文件夹不合法：" + validation.Message);
+                return;
+            }
+        }
+
+        IsExporting = true;
+        HasExportResult = false;
+        ExportPercent = 0;
+        ExportTitle = "正在确认处理：" + item.Title;
+        ExportDetail = $"共 {decided.Count} 个已粗剪视频";
+
+        var dispatcher = Application.Current?.Dispatcher;
+        var progress = new Progress<TaskExportProgress>(p =>
+        {
+            void Apply()
+            {
+                ExportTitle = $"正在确认处理（{p.VideoIndex + 1} / {p.VideoTotal}）：{p.VideoName}";
+                ExportDetail = string.IsNullOrWhiteSpace(p.Detail) ? p.StageText : p.StageText + " · " + p.Detail;
+                ExportPercent = Math.Clamp(p.OverallPercent, 0, 100);
+            }
+            if (dispatcher is null || dispatcher.CheckAccess()) Apply();
+            else dispatcher.BeginInvoke(new Action(Apply));
+        });
+
+        TaskExportSummary summary;
+        try
+        {
+            summary = await _taskExporter.ExportAsync(videos, outDir, progress);
+        }
+        catch (Exception ex)
+        {
+            summary = new TaskExportSummary(false, false, outDir, 0, 0, 0, 0, 0, new[] { ex.Message })
+            {
+                Message = "确认处理异常：" + ex.Message
+            };
+        }
+        finally
+        {
+            IsExporting = false;
+            ExportPercent = 100;
+        }
+
+        ExportResultMessage = summary.Message;
+        HasExportResult = true;
+        if (!summary.Success) SetError(summary.Message);
+        await _owner.RefreshHomeAsync();
+    }
+
+    private async Task<List<VideoItem>> LoadTaskVideosAsync(TaskBoardItem item)
+    {
+        var all = await _repo.GetVideosAsync();
+        if (item.IsLegacy) return all.Where(v => !v.IsOnline && string.IsNullOrWhiteSpace(v.TaskId)).ToList();
+        if (item.IsOnline) return all.Where(v => v.IsOnline &&
+            string.Equals(v.OnlineTaskId, item.OnlineTaskId, StringComparison.OrdinalIgnoreCase)).ToList();
+        return all.Where(v => !v.IsOnline && string.Equals(v.TaskId, item.Id, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
     private async Task StartNewTaskWizard(string source)
     {
         IsNewTaskMenuOpen = false;
@@ -218,6 +342,8 @@ public sealed class HomeViewModel : ObservableObject
     public AsyncRelayCommand<TaskCardViewModel> ContinueTaskCommand { get; }
     public AsyncRelayCommand<TaskCardViewModel> AbandonTaskCommand { get; }
     public AsyncRelayCommand<TaskCardViewModel> DeleteTaskCommand { get; }
+    public AsyncRelayCommand<TaskCardViewModel> ConfirmProcessCommand { get; }
+    public RelayCommand CloseExportResultCommand { get; }
     public RelayCommand<string> SetFilterCommand { get; }
 
     public void SetFfmpegStatus(string text, bool ok)

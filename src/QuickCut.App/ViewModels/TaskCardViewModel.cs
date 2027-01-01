@@ -75,6 +75,10 @@ public sealed class TaskCardViewModel : ObservableObject
     public bool ShowOnlineDetail => IsOnline;
 
     public string ActionText => Item.ActionText;
+    public bool CanConfirmProcess => Item.CanConfirmProcess && Item.Status != ProjectTaskStatus.Abandoned;
+    public string ConfirmProcessText => Item.DecidedCount > 0 ? $"确认处理（{Item.DecidedCount}）" : "确认处理";
+    public bool HasOutput => !string.IsNullOrWhiteSpace(Item.OutputText);
+    public string OutputText => Item.OutputText;
     public bool CanAbandon => Item.CanAbandon && Item.Status != ProjectTaskStatus.Abandoned;
     public bool CanDelete => Item.Status == ProjectTaskStatus.Abandoned || Item.IsLegacy || (Item.IsOnline && Item.Status == ProjectTaskStatus.Completed);
     public bool IsAbandoned => Item.Status == ProjectTaskStatus.Abandoned;

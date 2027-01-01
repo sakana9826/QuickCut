@@ -25,11 +25,15 @@ public sealed class VideoItem
     public string? ErrorMessage { get; set; }
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
 
-    /// <summary>处理结果：none = 未完成；trimmed = 粗剪片段已全部导出；full_saved = 原视频已完整导出。</summary>
+    /// <summary>原片段处理决定（粗剪阶段在粗剪页点「保留 / 放弃」写入）：none = 未粗剪；trimmed = 放弃原片段（只导出筛选片段）；full_saved = 保留原片段（完整原视频 + 筛选片段）。</summary>
     public VideoResultKind ResultKind { get; set; } = VideoResultKind.None;
+    /// <summary>任务「确认处理」时实际导出成功的决定：只有它等于 ResultKind 且 ExportedAt 有值，才算输出已落盘。</summary>
+    public VideoResultKind ExportedResultKind { get; set; } = VideoResultKind.None;
+    /// <summary>任务「确认处理」把该视频的当前决定全部导出成功的时间；未导出 / 决定已变更 / 输出文件缺失时为 null。</summary>
+    public DateTimeOffset? ExportedAt { get; set; }
     /// <summary>导出成功后的落盘路径（trimmed 时为第一个已导出片段路径，full_saved 时为完整保留文件路径）。</summary>
     public string? OutputFilePath { get; set; }
-    /// <summary>所有必要导出文件全部成功生成并校验通过的时间；未完成时为 null。</summary>
+    /// <summary>粗剪决定的时间（点「保留 / 放弃」的时刻）。</summary>
     public DateTimeOffset? CompletedAt { get; set; }
     /// <summary>扫描时记录的原文件最后修改时间（UTC Ticks），用于重扫时按路径 + 文件信息匹配历史记录。</summary>
     public long SourceModifiedUtcTicks { get; set; }
@@ -48,12 +52,15 @@ public sealed class VideoItem
     public bool IsAudioOnly => string.IsNullOrWhiteSpace(VideoCodec) || Width <= 0;
     public bool IsAnalyzed => DurationMs > 0 && (!string.IsNullOrWhiteSpace(VideoCodec) || !string.IsNullOrWhiteSpace(AudioCodec));
 
-    /// <summary>只有状态为已完成且带有明确导出结果（trimmed / full_saved）才算真正处理完成。</summary>
-    public bool IsCompleted => Status == VideoStatus.Completed && ResultKind != VideoResultKind.None;
+    /// <summary>输出已落盘：当前决定（保留 / 放弃）已通过任务「确认处理」全部导出成功。</summary>
+    public bool IsCompleted => Status == VideoStatus.Completed && ResultKind != VideoResultKind.None
+        && ExportedResultKind == ResultKind && ExportedAt.HasValue;
+    /// <summary>已粗剪：只要点过「保留 / 放弃」并写入决定即为 true（与是否已导出无关）。</summary>
+    public bool IsTrimFinished => ResultKind != VideoResultKind.None;
     /// <summary>持久化在任务记录中的结果标记：trimmed / full_saved / none。</summary>
     public string ResultKey => ResultKind.ToKey();
-    /// <summary>粗剪完成状态：只要点过「保留 / 放弃」并全部导出成功即为已粗剪；没点过就是未粗剪。</summary>
-    public bool IsTrimFinished => Status == VideoStatus.Completed && ResultKind != VideoResultKind.None;
+    /// <summary>已粗剪但当前决定还没有导出到输出文件夹（需要到任务列表点「确认处理」）。</summary>
+    public bool IsWaitingExport => IsTrimFinished && !IsCompleted;
     public string TrimStatusText => IsTrimFinished ? "已粗剪" : "未粗剪";
     /// <summary>原片段处理结果：保留 / 放弃 / 尚未选择。</summary>
     public string OriginalHandlingText => ResultKind switch
@@ -62,8 +69,10 @@ public sealed class VideoItem
         VideoResultKind.Trimmed => "原片段：放弃",
         _ => "原片段：未选"
     };
+    /// <summary>导出状态文本：已导出 / 待确认处理 / 空。</summary>
+    public string ExportStateText => !IsTrimFinished ? "" : (IsCompleted ? "已导出" : "待确认处理");
     public string StatusDisplayText => IsTrimFinished
-        ? (ResultKind == VideoResultKind.FullSaved ? "已粗剪 · 原片段保留 (full_saved)" : "已粗剪 · 原片段放弃 (trimmed)")
+        ? $"已粗剪 · 原片段{(ResultKind == VideoResultKind.FullSaved ? "保留" : "放弃")} · {ExportStateText}"
         : Status.ToDisplayText();
 }
 

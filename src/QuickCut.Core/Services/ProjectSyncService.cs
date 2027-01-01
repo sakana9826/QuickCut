@@ -30,8 +30,7 @@ public sealed class ProjectSyncService
         if (!validation.IsValid) throw new InvalidOperationException(validation.Message);
         if (!Directory.Exists(input)) throw new DirectoryNotFoundException($"输入文件夹不存在：{input}");
 
-        Directory.CreateDirectory(output);
-
+        // 扫描阶段不创建任何输出文件夹；真正导出发生在任务「确认处理」
         var scanned = _scanner.Scan(input, recursive);
         var project = await _repo.GetProjectAsync(ct);
         // 旧版本地记录（task_id 为空）；多任务列表里的任务视频不受影响
@@ -111,6 +110,8 @@ public sealed class ProjectSyncService
                 }
                 video.Status = VideoStatus.Pending;
                 video.ResultKind = VideoResultKind.None;
+                video.ExportedResultKind = VideoResultKind.None;
+                video.ExportedAt = null;
                 video.OutputFilePath = null;
                 video.CompletedAt = null;
                 video.ErrorMessage = null;

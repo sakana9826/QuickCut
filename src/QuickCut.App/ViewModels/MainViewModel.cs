@@ -111,8 +111,8 @@ public sealed class MainViewModel : ObservableObject
         _scanner = scanner;
         ConfirmPolicy.SuppressBySettings = () => Settings.SkipConfirmDialogs;
 
-        Home = new HomeViewModel(this, dialogs, repo, board, thumbnails);
-        Cut = new CutViewModel(this, repo, analyzer, exporter, fullExporter, playback, thumbnails, settingsService, dialogs, localTasks, waveform);
+        Home = new HomeViewModel(this, dialogs, repo, board, new TaskExportService(repo, exporter, fullExporter), thumbnails);
+        Cut = new CutViewModel(this, repo, analyzer, playback, thumbnails, settingsService, dialogs, localTasks, waveform);
         Online = new OnlineViewModel(this, download, queueService, cache, ytdlp, settingsService, dialogs, paths);
         Cut.SubtitleChanged += () => OnPropertyChanged(nameof(PageSubtitle));
 
@@ -665,9 +665,9 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public bool ConfirmExitDuringExport()
-        => _dialogs.Confirm("正在导出片段",
-            "导出正在进行中。现在退出会中断当前片段并取消尚未开始的片段（已成功导出的文件会保留，临时文件会尽量清理）。\n\n确定要退出吗？",
-            "中断导出并退出", "继续导出", danger: true);
+        => _dialogs.Confirm("正在确认处理",
+            "正在把输出文件写入目标文件夹。现在退出会中断本次处理（已生成的文件会保留，可再次点「确认处理」补齐）。\n\n确定要退出吗？",
+            "中断并退出", "继续处理", danger: true);
 
     public void NavigateHome()
     {

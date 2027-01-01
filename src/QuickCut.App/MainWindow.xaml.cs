@@ -155,7 +155,7 @@ public partial class MainWindow : Window
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
         if (_closeConfirmed) return;
-        if (_vm.Cut.IsExporting)
+        if (_vm.Home.IsExporting)
         {
             if (!_vm.ConfirmExitDuringExport())
             {

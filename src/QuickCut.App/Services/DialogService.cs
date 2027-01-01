@@ -21,6 +21,9 @@ public interface IDialogService
 
 public sealed class DialogService : IDialogService
 {
+    /// <summary>自动化场景可注入文件夹选择结果（参数为 title, initialDirectory；返回 null 表示取消）。</summary>
+    public static Func<string?, string?, string?>? FolderPickerOverride { get; set; }
+
     private static Window? Owner
     {
         get
@@ -48,6 +51,7 @@ public sealed class DialogService : IDialogService
 
     public string? PickFolder(string title, string? initialDirectory)
     {
+        if (FolderPickerOverride is not null) return FolderPickerOverride(title, initialDirectory);
         try
         {
             var dlg = new OpenFolderDialog { Title = title, Multiselect = false };

@@ -258,7 +258,7 @@ public class PersistenceTests
         Assert.Equal(3, first.AddedCount);
         Assert.Equal(0, first.RemovedCount);
         Assert.Equal(new[] { "1_重庆.mov", "2_葛仙村.mp4", "10_夜景.mp4" }, first.Videos.Select(v => v.FileName).ToArray());
-        Assert.True(Directory.Exists(output));
+        Assert.False(Directory.Exists(output)); // 扫描阶段不创建输出文件夹，留到「确认处理」
 
         var v2 = first.Videos[1];
         v2.Status = VideoStatus.InProgress;
