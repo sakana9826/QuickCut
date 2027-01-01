@@ -102,6 +102,30 @@ public interface IClipExportService
 }
 
 /// <summary>
+/// 完整保留导出：把原视频原样复制到「_处理后」文件夹（只读源文件，不移动、不重命名、不删除），
+/// 复制完成后校验文件大小与可解析性，再原子改名到正式文件；成功后任务记录才标记 full_saved。
+/// </summary>
+public interface IFullVideoExportService
+{
+    Task<FullVideoExportResult> ExportFullAsync(
+        VideoItem video,
+        string outputDirectory,
+        IProgress<ExportProgress>? progress = null,
+        CancellationToken ct = default);
+}
+
+public sealed class FullVideoExportResult
+{
+    public bool Success { get; init; }
+    public bool Cancelled { get; init; }
+    public string FinalFileName { get; init; } = "";
+    public string OutputPath { get; init; } = "";
+    public string? Error { get; init; }
+    public bool FileNameAdjusted { get; init; }
+    public long OutputBytes { get; init; }
+}
+
+/// <summary>
 /// 音频精确重编码导出扩展接口：音频片段默认优先「音频流复制」（-c:a copy，速度最快、无损）。
 /// 流复制按音频编码帧边界截取，精度受编码帧限制；若需要编码帧精确的截取，可注册本接口的实现，
 /// 流复制失败时导出服务会改用它重编码生成临时文件（默认未注册，行为保持纯流复制）。

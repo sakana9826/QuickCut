@@ -108,8 +108,9 @@ public sealed class VideoRowViewModel : ObservableObject
     public string FileName => Video.FileName;
 
     public VideoStatus Status => Video.Status;
-    public string StatusText => Video.Status.ToDisplayText();
-    public Brush StatusBrush => BrushHelper.ForVideoStatus(Video.Status);
+    public VideoResultKind ResultKind => Video.ResultKind;
+    public string StatusText => Video.StatusDisplayText;
+    public Brush StatusBrush => BrushHelper.ForVideoStatus(Video.ResultKind == VideoResultKind.None ? Video.Status : VideoStatus.Completed);
 
     public bool IsCurrent
     {
@@ -143,6 +144,7 @@ public sealed class VideoRowViewModel : ObservableObject
     public void Refresh()
     {
         OnPropertyChanged(nameof(Status));
+        OnPropertyChanged(nameof(ResultKind));
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(StatusBrush));
         OnPropertyChanged(nameof(MetaText));

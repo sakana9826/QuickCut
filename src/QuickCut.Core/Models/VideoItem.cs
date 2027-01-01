@@ -25,6 +25,15 @@ public sealed class VideoItem
     public string? ErrorMessage { get; set; }
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
 
+    /// <summary>处理结果：none = 未完成；trimmed = 粗剪片段已全部导出；full_saved = 原视频已完整导出。</summary>
+    public VideoResultKind ResultKind { get; set; } = VideoResultKind.None;
+    /// <summary>导出成功后的落盘路径（trimmed 时为第一个已导出片段路径，full_saved 时为完整保留文件路径）。</summary>
+    public string? OutputFilePath { get; set; }
+    /// <summary>所有必要导出文件全部成功生成并校验通过的时间；未完成时为 null。</summary>
+    public DateTimeOffset? CompletedAt { get; set; }
+    /// <summary>扫描时记录的原文件最后修改时间（UTC Ticks），用于重扫时按路径 + 文件信息匹配历史记录。</summary>
+    public long SourceModifiedUtcTicks { get; set; }
+
     /// <summary>来源：本地文件夹（默认）或在线下载（缓存文件）。</summary>
     public VideoSource Source { get; set; } = VideoSource.Local;
     /// <summary>在线视频对应的下载任务 ID（source = Online 时有值）。</summary>
@@ -38,6 +47,17 @@ public sealed class VideoItem
     /// <summary>纯音频素材（在线「仅音频模式」下载的音频，或本身没有视频流）：没有视频画面，用音频播放器与波形粗剪。</summary>
     public bool IsAudioOnly => string.IsNullOrWhiteSpace(VideoCodec) || Width <= 0;
     public bool IsAnalyzed => DurationMs > 0 && (!string.IsNullOrWhiteSpace(VideoCodec) || !string.IsNullOrWhiteSpace(AudioCodec));
+
+    /// <summary>只有状态为已完成且带有明确导出结果（trimmed / full_saved）才算真正处理完成。</summary>
+    public bool IsCompleted => Status == VideoStatus.Completed && ResultKind != VideoResultKind.None;
+    /// <summary>持久化在任务记录中的结果标记：trimmed / full_saved / none。</summary>
+    public string ResultKey => ResultKind.ToKey();
+    public string StatusDisplayText => ResultKind switch
+    {
+        VideoResultKind.Trimmed => "已处理 · 放弃原片段 (trimmed)",
+        VideoResultKind.FullSaved => "已处理 · 保留原片段 (full_saved)",
+        _ => Status.ToDisplayText()
+    };
 }
 
 public sealed class ClipItem

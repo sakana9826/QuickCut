@@ -139,8 +139,7 @@ public sealed class HomeViewModel : ObservableObject
         get
         {
             if (string.IsNullOrWhiteSpace(InputDirectory)) return "先选择放原视频的输入文件夹";
-            if (string.IsNullOrWhiteSpace(OutputDirectory)) return "再选择统一存放导出片段的输出文件夹";
-            return Recursive ? "将扫描输入文件夹及其所有子文件夹" : "只扫描输入文件夹第一层（不递归）";
+            return "导出到同级「原文件夹名称_处理后」· 原文件夹保持原样 · " + (Recursive ? "扫描子文件夹" : "只扫描第一层");
         }
     }
     public bool IsEmpty => Tasks.Count == 0;
@@ -252,25 +251,17 @@ public sealed class HomeViewModel : ObservableObject
 
     private void BrowseInput()
     {
-        var picked = _dialogs.PickFolder("选择输入文件夹（放原视频）", InputDirectory);
+        var picked = _dialogs.PickFolder("选择输入文件夹（放原视频；导出到同级「原名_处理后」）", InputDirectory);
         if (picked is null) return;
         InputDirectory = picked;
-        if (string.IsNullOrWhiteSpace(OutputDirectory))
-        {
-            try
-            {
-                var parent = System.IO.Path.GetDirectoryName(picked.TrimEnd('\\', '/'));
-                if (!string.IsNullOrEmpty(parent)) OutputDirectory = System.IO.Path.Combine(parent, "QuickCut导出");
-            }
-            catch { /* 忽略 */ }
-        }
+        OutputDirectory = PathSafety.BuildProcessedDirectory(picked);
     }
 
     private void BrowseOutput()
     {
-        var picked = _dialogs.PickFolder("选择输出文件夹（统一存放导出片段）", OutputDirectory);
-        if (picked is null) return;
-        OutputDirectory = picked;
+        // 输出目录固定由输入文件夹推导，不能再自由另选
+        if (!string.IsNullOrWhiteSpace(InputDirectory))
+            OutputDirectory = PathSafety.BuildProcessedDirectory(InputDirectory);
     }
 
     /// <summary>刷新任务列表：从数据库重新投影，保留当前筛选与排序。</summary>
@@ -279,7 +270,9 @@ public sealed class HomeViewModel : ObservableObject
         var project = await _repo.GetProjectAsync();
         var settings = _owner.Settings;
         InputDirectory = !string.IsNullOrWhiteSpace(project.InputDirectory) ? project.InputDirectory : settings.DefaultInputDirectory;
-        OutputDirectory = !string.IsNullOrWhiteSpace(project.OutputDirectory) ? project.OutputDirectory : settings.DefaultOutputDirectory;
+        OutputDirectory = !string.IsNullOrWhiteSpace(InputDirectory)
+            ? PathSafety.BuildProcessedDirectory(InputDirectory)
+            : settings.DefaultOutputDirectory;
         _recursive = settings.RecursiveScan;
         OnPropertyChanged(nameof(Recursive));
 
@@ -289,7 +282,7 @@ public sealed class HomeViewModel : ObservableObject
         var legacyClips = (await _repo.GetAllClipsAsync()).Where(c => legacyIds.Contains(c.VideoId)).ToList();
         _legacyTotal = legacyVideos.Count;
         PendingCount = legacyVideos.Count(v => v.Status is VideoStatus.Pending or VideoStatus.InProgress);
-        ProcessedCount = legacyVideos.Count(v => v.Status is VideoStatus.Completed or VideoStatus.CompletedWithErrors);
+        ProcessedCount = legacyVideos.Count(v => v.IsCompleted);
         ClipCount = legacyClips.Count;
         ExportedClipCount = legacyClips.Count(c => c.ExportStatus == ClipExportStatus.Exported);
         ProgressPercent = _legacyTotal > 0 ? Math.Round(ProcessedCount * 100.0 / _legacyTotal) : 0;

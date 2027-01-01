@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using QuickCut.App.Infrastructure;
@@ -79,6 +79,7 @@ public sealed class MainViewModel : ObservableObject
         IFfmpegTools ffmpegTools,
         IMediaAnalyzer analyzer,
         IClipExportService exporter,
+        IFullVideoExportService fullExporter,
         IVlcPlaybackService playback,
         IThumbnailService thumbnails,
         ProjectSyncService syncService,
@@ -111,7 +112,7 @@ public sealed class MainViewModel : ObservableObject
         ConfirmPolicy.SuppressBySettings = () => Settings.SkipConfirmDialogs;
 
         Home = new HomeViewModel(this, dialogs, repo, board, thumbnails);
-        Cut = new CutViewModel(this, repo, analyzer, exporter, playback, thumbnails, settingsService, dialogs, localTasks, waveform);
+        Cut = new CutViewModel(this, repo, analyzer, exporter, fullExporter, playback, thumbnails, settingsService, dialogs, localTasks, waveform);
         Online = new OnlineViewModel(this, download, queueService, cache, ytdlp, settingsService, dialogs, paths);
         Cut.SubtitleChanged += () => OnPropertyChanged(nameof(PageSubtitle));
 
@@ -352,15 +353,15 @@ public sealed class MainViewModel : ObservableObject
         Home.ClearError();
 
         string inputRaw = Home.InputDirectory ?? "";
-        string outputRaw = Home.OutputDirectory ?? "";
         if (string.IsNullOrWhiteSpace(inputRaw)) { Home.SetError("请先选择输入文件夹（放原视频的文件夹）。"); return; }
-        if (string.IsNullOrWhiteSpace(outputRaw)) { Home.SetError("请先选择输出文件夹（导出的片段会统一放在这里）。"); return; }
 
         string input, output;
         try
         {
             input = PathSafety.NormalizeDirectory(inputRaw);
-            output = PathSafety.NormalizeDirectory(outputRaw);
+            // 输出固定为原文件夹同级的「原文件夹名称_处理后」；原文件夹始终保持原样
+            output = PathSafety.BuildProcessedDirectory(input);
+            Home.OutputDirectory = output;
         }
         catch (Exception ex)
         {
@@ -389,7 +390,7 @@ public sealed class MainViewModel : ObservableObject
             try { await _settingsService.SaveAsync(Settings); }
             catch (Exception ex) { Log.Warning(ex, "保存设置失败"); }
 
-            var sync = await _syncService.SyncAsync(input, output, Home.Recursive);
+            var sync = await _syncService.SyncAsync(input, Home.Recursive);
             if (sync.Videos.Count == 0)
             {
                 Home.SetError("输入文件夹里没有找到支持的视频（MP4 / MOV / MKV / AVI）。" +
@@ -708,9 +709,12 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             input = PathSafety.NormalizeDirectory(inputRaw);
-            output = PathSafety.NormalizeDirectory(outputRaw);
+            // 忽略外部传入的输出目录：统一导出到原文件夹同级的「原文件夹名称_处理后」
+            output = PathSafety.BuildProcessedDirectory(input);
         }
         catch (Exception ex) { return (false, "文件夹路径无效：" + ex.Message, null, null); }
+        if (string.IsNullOrWhiteSpace(output))
+            return (false, "无法为输入文件夹推导「_处理后」输出目录，请检查路径。", null, null);
         var check = PathSafety.ValidateInputOutput(input, output);
         if (!check.IsValid) return (false, check.Message, null, null);
         if (!Directory.Exists(input)) return (false, "输入文件夹不存在：" + input, null, null);
@@ -722,12 +726,11 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             Settings.DefaultInputDirectory = input;
-            Settings.DefaultOutputDirectory = output;
             Settings.RecursiveScan = recursive;
             try { await _settingsService.SaveAsync(Settings); }
             catch (Exception ex) { Log.Warning(ex, "保存设置失败"); }
 
-            var task = await _localTasks.EnsureTaskAsync(input, output, recursive);
+            var task = await _localTasks.EnsureTaskAsync(input, recursive);
             var sync = await _localTasks.SyncTaskAsync(task);
             if (sync.Videos.Count == 0)
                 return (false, "输入文件夹里没有找到支持的视频（MP4 / MOV / MKV / AVI）。" +
@@ -783,23 +786,11 @@ public sealed class MainViewModel : ObservableObject
         if (IsBusy) return;
         Home.ClearError();
 
-        string? input = _dialogs.PickFolder("选择输入文件夹（放原视频）", Home.InputDirectory);
+        string? input = _dialogs.PickFolder("选择输入文件夹（放原视频；导出到同级「原名_处理后」）", Home.InputDirectory);
         if (string.IsNullOrWhiteSpace(input)) return;
 
-        string output = Home.OutputDirectory ?? "";
-        if (string.IsNullOrWhiteSpace(output))
-        {
-            try
-            {
-                var parent = Path.GetDirectoryName(input.TrimEnd('\\', '/'));
-                if (!string.IsNullOrEmpty(parent)) output = Path.Combine(parent, "QuickCut导出");
-            }
-            catch { output = ""; }
-            string? picked = _dialogs.PickFolder("选择输出文件夹（统一存放导出片段）", output);
-            if (string.IsNullOrWhiteSpace(picked)) return;
-            output = picked;
-        }
-
+        // 输出目录固定派生为同级的「原文件夹名称_处理后」，不需要也不能另行指定
+        string output = PathSafety.BuildProcessedDirectory(input);
         await StartLocalTaskAsync(input, output, Settings.RecursiveScan);
     }
 
@@ -966,7 +957,7 @@ public sealed class MainViewModel : ObservableObject
                 var video = await _repo.GetVideoAsync(videoId!);
                 if (video is not null)
                 {
-                    video.Status = VideoStatus.Completed;
+                    // 放弃不是完成：只清理当前标记，不改写完成状态 / 结果标记
                     video.InPointMs = null;
                     video.OutPointMs = null;
                     video.ErrorMessage = null;

@@ -5,7 +5,11 @@ namespace QuickCut.Core.Services;
 
 public sealed record ProjectSyncResult(ProjectState Project, IReadOnlyList<VideoItem> Videos, int AddedCount, int RemovedCount);
 
-/// <summary>扫描输入目录并与数据库中的项目合并，保留已完成视频的状态、片段与编号。</summary>
+/// <summary>
+/// 旧版单一本地项目的扫描同步（仅用于兼容 v1.1 及更早数据）：
+/// 同样遵守原文件夹只读原则——不删除、不移动、不重命名原始视频，输出固定到同级「原名_处理后」；
+/// 重扫按路径 + 文件信息匹配历史记录并保留 trimmed / full_saved 状态。
+/// </summary>
 public sealed class ProjectSyncService
 {
     private readonly IQuickCutRepository _repo;
@@ -17,10 +21,10 @@ public sealed class ProjectSyncService
         _scanner = scanner;
     }
 
-    public async Task<ProjectSyncResult> SyncAsync(string inputDirectory, string outputDirectory, bool recursive, CancellationToken ct = default)
+    public async Task<ProjectSyncResult> SyncAsync(string inputDirectory, bool recursive, CancellationToken ct = default)
     {
         var input = PathSafety.NormalizeDirectory(inputDirectory);
-        var output = PathSafety.NormalizeDirectory(outputDirectory);
+        var output = PathSafety.BuildProcessedDirectory(input);
 
         var validation = PathSafety.ValidateInputOutput(input, output);
         if (!validation.IsValid) throw new InvalidOperationException(validation.Message);
@@ -30,57 +34,45 @@ public sealed class ProjectSyncService
 
         var scanned = _scanner.Scan(input, recursive);
         var project = await _repo.GetProjectAsync(ct);
-        // 本地项目只管理本地文件夹来源的视频；在线下载的视频记录不受同步 / 清理影响
+        // 旧版本地记录（task_id 为空）；多任务列表里的任务视频不受影响
         var existing = (await _repo.GetVideosAsync(VideoSource.Local, ct)).ToList();
 
-        bool inputChanged = existing.Count > 0 && !PathSafety.AreSameDirectory(project.InputDirectory, input);
-        if (inputChanged)
-        {
-            await _repo.ResetProjectDataAsync(input, output, ct);
-            project = await _repo.GetProjectAsync(ct);
-            existing.Clear();
-        }
-        else if (!PathSafety.AreSameDirectory(project.InputDirectory, input) || !PathSafety.AreSameDirectory(project.OutputDirectory, output))
+        if (!PathSafety.AreSameDirectory(project.InputDirectory, input) || !PathSafety.AreSameDirectory(project.OutputDirectory, output))
         {
             await _repo.UpdateProjectFoldersAsync(input, output, ct);
             project.InputDirectory = input;
             project.OutputDirectory = output;
         }
 
-        var scannedSet = new HashSet<string>(scanned.Select(PathSafety.NormalizeDirectory), StringComparer.OrdinalIgnoreCase);
-        var removedIds = existing
-            .Where(v => !scannedSet.Contains(PathSafety.NormalizeDirectory(v.FilePath)))
-            .Select(v => v.Id)
-            .ToList();
-        if (removedIds.Count > 0)
-            await _repo.DeleteVideosAsync(removedIds, ct);
-
-        var keptById = existing
-            .Where(v => !removedIds.Contains(v.Id))
-            .ToDictionary(v => PathSafety.NormalizeDirectory(v.FilePath), StringComparer.OrdinalIgnoreCase);
+        var keptById = new Dictionary<string, VideoItem>(StringComparer.OrdinalIgnoreCase);
+        foreach (var v in existing)
+        {
+            var key = PathSafety.NormalizeDirectory(v.FilePath);
+            if (key.Length > 0 && !keptById.ContainsKey(key)) keptById[key] = v;
+        }
 
         int added = 0;
         var resultVideos = new List<VideoItem>(scanned.Count);
+        var usedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < scanned.Count; i++)
         {
             var path = scanned[i];
             var normalized = PathSafety.NormalizeDirectory(path);
             var fileName = Path.GetFileName(path);
-            if (keptById.TryGetValue(normalized, out var video))
+            var fi = new FileInfo(path);
+            long size = fi.Exists ? fi.Length : 0;
+            long mtime = fi.Exists ? fi.LastWriteTimeUtc.Ticks : 0;
+
+            keptById.TryGetValue(normalized, out var video);
+            if (video is null)
             {
-                var fi = new FileInfo(path);
-                video.FileName = fileName;
-                video.BaseName = Path.GetFileNameWithoutExtension(path);
-                video.Extension = Path.GetExtension(path).ToLowerInvariant();
-                video.SortIndex = i;
-                if (fi.Exists) video.FileSizeBytes = fi.Length;
-                video.UpdatedAt = DateTimeOffset.Now;
-                await _repo.UpdateVideoAsync(video, ct);
-                resultVideos.Add(video);
+                var byPath = await _repo.GetVideoByPathAsync(path, ct);
+                if (byPath is not null && byPath.Source == VideoSource.Local && string.IsNullOrEmpty(byPath.TaskId))
+                    video = byPath;
             }
-            else
+
+            if (video is null)
             {
-                var fi = new FileInfo(path);
                 var created = new VideoItem
                 {
                     Id = Guid.NewGuid().ToString("N"),
@@ -89,14 +81,55 @@ public sealed class ProjectSyncService
                     BaseName = Path.GetFileNameWithoutExtension(path),
                     Extension = Path.GetExtension(path).ToLowerInvariant(),
                     SortIndex = i,
-                    FileSizeBytes = fi.Exists ? fi.Length : 0,
+                    FileSizeBytes = size,
+                    SourceModifiedUtcTicks = mtime,
                     Status = VideoStatus.Pending,
+                    ResultKind = VideoResultKind.None,
                     NextClipNumber = 1
                 };
                 await _repo.AddVideoAsync(created, ct);
                 resultVideos.Add(created);
+                usedIds.Add(created.Id);
                 added++;
+                continue;
             }
+
+            if (!usedIds.Add(video.Id)) continue;
+
+            bool hasIdentity = video.FileSizeBytes > 0 || video.SourceModifiedUtcTicks > 0;
+            bool matches = video.FileSizeBytes == size && (video.SourceModifiedUtcTicks <= 0 || video.SourceModifiedUtcTicks == mtime);
+            if (hasIdentity && !matches)
+            {
+                var oldClips = await _repo.GetClipsAsync(video.Id, ct);
+                foreach (var old in oldClips)
+                {
+                    await _repo.DeleteClipAsync(old.Id, ct);
+                    if (!string.IsNullOrEmpty(old.ThumbnailPath))
+                    {
+                        try { if (File.Exists(old.ThumbnailPath)) File.Delete(old.ThumbnailPath); } catch { /* 忽略 */ }
+                    }
+                }
+                video.Status = VideoStatus.Pending;
+                video.ResultKind = VideoResultKind.None;
+                video.OutputFilePath = null;
+                video.CompletedAt = null;
+                video.ErrorMessage = null;
+                video.PlaybackPositionMs = 0;
+                video.InPointMs = null;
+                video.OutPointMs = null;
+                video.NextClipNumber = 1;
+            }
+
+            video.FilePath = path;
+            video.FileName = fileName;
+            video.BaseName = Path.GetFileNameWithoutExtension(path);
+            video.Extension = Path.GetExtension(path).ToLowerInvariant();
+            video.SortIndex = i;
+            video.FileSizeBytes = size;
+            video.SourceModifiedUtcTicks = mtime;
+            video.UpdatedAt = DateTimeOffset.Now;
+            await _repo.UpdateVideoAsync(video, ct);
+            resultVideos.Add(video);
         }
 
         resultVideos = resultVideos.OrderBy(v => v.SortIndex).ToList();
@@ -106,6 +139,6 @@ public sealed class ProjectSyncService
             project.CurrentVideoId = null;
         }
 
-        return new ProjectSyncResult(project, resultVideos, added, removedIds.Count);
+        return new ProjectSyncResult(project, resultVideos, added, 0);
     }
 }

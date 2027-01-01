@@ -31,19 +31,20 @@ public class V12TaskAndAudioTests
         await File.WriteAllTextAsync(Path.Combine(dirB, "b1.mp4"), "x");
         var outDir = Path.Combine(ws.Root, "out");
 
-        var taskA = await service.EnsureTaskAsync(dirA, outDir, recursive: false);
+        var taskA = await service.EnsureTaskAsync(dirA, recursive: false);
         var syncA = await service.SyncTaskAsync(taskA);
         Assert.Equal("folderA", taskA.Name);
+        Assert.Equal(Path.Combine(ws.Root, "folderA_处理后"), taskA.OutputDirectory);
         Assert.Equal(2, syncA.AddedCount);
         Assert.All(syncA.Videos, v => Assert.Equal(taskA.Id, v.TaskId));
         Assert.All(syncA.Videos, v => Assert.Equal(VideoSource.Local, v.Source));
 
         // 同一输入文件夹再次 Ensure → 复用已有任务，不新建
-        var again = await service.EnsureTaskAsync(dirA + Path.DirectorySeparatorChar, outDir, recursive: false);
+        var again = await service.EnsureTaskAsync(dirA + Path.DirectorySeparatorChar, recursive: false);
         Assert.Equal(taskA.Id, again.Id);
 
         // 第二个本地任务与第一个并存，互不清空
-        var taskB = await service.EnsureTaskAsync(dirB, outDir, recursive: false);
+        var taskB = await service.EnsureTaskAsync(dirB, recursive: false);
         var syncB = await service.SyncTaskAsync(taskB);
         Assert.Single(syncB.Videos);
         Assert.Equal(2, (await ws.Repo.GetVideosByTaskAsync(taskA.Id)).Count);
@@ -66,10 +67,10 @@ public class V12TaskAndAudioTests
         Assert.Equal(3, rescan.Videos.Count);
         Assert.Equal(4200, rescan.Videos.Single(v => v.Id == a1.Id).PlaybackPositionMs);
 
-        // 删除源文件后重扫：对应记录被移除
+        // 源文件被外部移除后重扫：只列出当前扫描到的视频，历史记录不主动删除（原始文件永不触碰）
         File.Delete(Path.Combine(dirA, "a3.mp4"));
         var afterDelete = await service.SyncTaskAsync(rescan.Task);
-        Assert.Equal(1, afterDelete.RemovedCount);
+        Assert.Equal(0, afterDelete.RemovedCount);
         Assert.Equal(2, afterDelete.Videos.Count);
     }
 
@@ -84,7 +85,7 @@ public class V12TaskAndAudioTests
         await File.WriteAllTextAsync(Path.Combine(dir, "v2.mp4"), "x");
         var outDir = Path.Combine(ws.Root, "out");
 
-        var task = await service.EnsureTaskAsync(dir, outDir, recursive: false);
+        var task = await service.EnsureTaskAsync(dir, recursive: false);
         var sync = await service.SyncTaskAsync(task);
         var v1 = sync.Videos[0];
         var v2 = sync.Videos[1];
@@ -103,7 +104,8 @@ public class V12TaskAndAudioTests
         Assert.Null(await ws.Repo.GetClipAsync("c3"));
         var remaining = await ws.Repo.GetVideosByTaskAsync(task.Id);
         Assert.Equal(v1.Id, Assert.Single(remaining).Id);
-        Assert.Equal(VideoStatus.Completed, remaining[0].Status);
+        Assert.False(remaining[0].IsCompleted);
+        Assert.Equal(VideoResultKind.None, remaining[0].ResultKind);
         // 原始视频文件绝不被删除
         Assert.True(File.Exists(Path.Combine(dir, "v1.mp4")));
         Assert.True(File.Exists(Path.Combine(dir, "v2.mp4")));
@@ -123,7 +125,7 @@ public class V12TaskAndAudioTests
         Directory.CreateDirectory(dir);
         await File.WriteAllTextAsync(Path.Combine(dir, "1.mp4"), "x");
         var outDir = Path.Combine(ws.Root, "out");
-        var task = await localTasks.EnsureTaskAsync(dir, outDir, false);
+        var task = await localTasks.EnsureTaskAsync(dir, false);
         var sync = await localTasks.SyncTaskAsync(task);
 
         // 下载完成但尚未粗剪的在线任务
@@ -168,7 +170,14 @@ public class V12TaskAndAudioTests
 
         // 视频完成后任务变为已完成
         var v = sync.Videos[0];
+        v.Status = VideoStatus.InProgress;
+        await ws.Repo.UpdateVideoAsync(v);
+        await localTasks.RefreshStatsAsync(task.Id);
+        Assert.NotEqual(ProjectTaskStatus.Completed, (await board.GetBoardAsync()).Single(i => i.Id == task.Id).Status);
+
         v.Status = VideoStatus.Completed;
+        v.ResultKind = VideoResultKind.Trimmed;
+        v.CompletedAt = DateTimeOffset.Now;
         await ws.Repo.UpdateVideoAsync(v);
         await localTasks.RefreshStatsAsync(task.Id);
         var afterDone = (await board.GetBoardAsync()).Single(i => i.Id == task.Id);

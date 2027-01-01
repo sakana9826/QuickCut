@@ -27,7 +27,6 @@ public sealed class NewTaskDialogViewModel : ObservableObject
     private int _step = 1;
     private string _source = "local";
     private string _inputDirectory = "";
-    private string _outputDirectory = "";
     private bool _recursive;
     private string _scanSummary = "";
     private string _statusMessage = "";
@@ -62,9 +61,6 @@ public sealed class NewTaskDialogViewModel : ObservableObject
         _inputDirectory = !string.IsNullOrWhiteSpace(owner.Home.InputDirectory)
             ? owner.Home.InputDirectory
             : owner.Settings.DefaultInputDirectory;
-        _outputDirectory = !string.IsNullOrWhiteSpace(owner.Home.OutputDirectory)
-            ? owner.Home.OutputDirectory
-            : owner.Settings.DefaultOutputDirectory;
         _recursive = owner.Settings.RecursiveScan;
 
         var fmt = AudioFormats.Normalize(owner.Settings.AudioFormat);
@@ -75,7 +71,6 @@ public sealed class NewTaskDialogViewModel : ObservableObject
         ChooseOnlineCommand = new RelayCommand(() => ChooseSource("online"));
         CancelCommand = new RelayCommand(() => CloseRequested?.Invoke(false));
         BrowseLocalInputCommand = new RelayCommand(BrowseLocalInput);
-        BrowseLocalOutputCommand = new RelayCommand(BrowseLocalOutput);
         ScanLocalCommand = new AsyncRelayCommand(ScanLocalAsync, () => !IsBusy, ex => SetStatus("扫描失败：" + ex.Message, true));
         PasteUrlCommand = new RelayCommand(PasteUrl);
         ParseOnlineCommand = new AsyncRelayCommand(ParseOnlineAsync, () => !IsBusy, ex => SetStatus("解析失败：" + ex.Message, true));
@@ -116,7 +111,7 @@ public sealed class NewTaskDialogViewModel : ObservableObject
     public string StepSubtitle => IsStep1
         ? "先选择任务来源；所有任务都会统一出现在首页任务列表中"
         : (IsLocalSource
-            ? "选择输入与输出文件夹并扫描视频，确认后创建任务"
+            ? "选择放原视频的文件夹并扫描；导出固定写入同级「原文件夹名称_处理后」，原文件夹保持原样"
             : (IsAudioMode
                 ? "粘贴链接解析音频信息，选择音频格式后创建仅音频任务"
                 : "粘贴链接解析视频信息，选择视频或仅音频模式及对应配置"));
@@ -135,13 +130,15 @@ public sealed class NewTaskDialogViewModel : ObservableObject
     public string InputDirectory
     {
         get => _inputDirectory;
-        set { if (SetProperty(ref _inputDirectory, value ?? "")) { ClearScan(); } }
+        set
+        {
+            if (!SetProperty(ref _inputDirectory, value ?? "")) return;
+            ClearScan();
+            OnPropertyChanged(nameof(OutputDirectory));
+        }
     }
-    public string OutputDirectory
-    {
-        get => _outputDirectory;
-        set => SetProperty(ref _outputDirectory, value ?? "");
-    }
+    /// <summary>派生输出目录：固定为输入文件夹同级的「原文件夹名称_处理后」，用户不可另选。</summary>
+    public string OutputDirectory => PathSafety.BuildProcessedDirectory(InputDirectory);
     public bool Recursive
     {
         get => _recursive;
@@ -166,25 +163,9 @@ public sealed class NewTaskDialogViewModel : ObservableObject
 
     private void BrowseLocalInput()
     {
-        var picked = _dialogs.PickFolder("选择输入文件夹（放原视频）", InputDirectory);
+        var picked = _dialogs.PickFolder("选择输入文件夹（放原视频；导出到同级「原名_处理后」）", InputDirectory);
         if (string.IsNullOrWhiteSpace(picked)) return;
         InputDirectory = picked;
-        if (string.IsNullOrWhiteSpace(OutputDirectory))
-        {
-            try
-            {
-                var parent = Path.GetDirectoryName(picked.TrimEnd('\\', '/'));
-                if (!string.IsNullOrEmpty(parent)) OutputDirectory = Path.Combine(parent, "QuickCut导出");
-            }
-            catch { /* 忽略 */ }
-        }
-    }
-
-    private void BrowseLocalOutput()
-    {
-        var picked = _dialogs.PickFolder("选择输出文件夹（统一存放导出片段）", OutputDirectory);
-        if (string.IsNullOrWhiteSpace(picked)) return;
-        OutputDirectory = picked;
     }
 
     private async Task ScanLocalAsync()
@@ -352,7 +333,6 @@ public sealed class NewTaskDialogViewModel : ObservableObject
     public RelayCommand ChooseOnlineCommand { get; }
     public RelayCommand CancelCommand { get; }
     public RelayCommand BrowseLocalInputCommand { get; }
-    public RelayCommand BrowseLocalOutputCommand { get; }
     public AsyncRelayCommand ScanLocalCommand { get; }
     public RelayCommand PasteUrlCommand { get; }
     public AsyncRelayCommand ParseOnlineCommand { get; }

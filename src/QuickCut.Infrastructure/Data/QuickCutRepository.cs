@@ -144,7 +144,11 @@ public sealed class QuickCutRepository : IQuickCutRepository
             source TEXT NOT NULL DEFAULT 'local',
             online_task_id TEXT NULL,
             platform TEXT NULL,
-            task_id TEXT NULL
+            task_id TEXT NULL,
+            result_type TEXT NOT NULL DEFAULT 'none',
+            output_file_path TEXT NULL,
+            completed_at TEXT NULL,
+            source_mtime_utc INTEGER NOT NULL DEFAULT 0
         );
         CREATE UNIQUE INDEX IF NOT EXISTS ux_videos_file_path ON videos(file_path COLLATE NOCASE);
 
@@ -240,7 +244,11 @@ public sealed class QuickCutRepository : IQuickCutRepository
                      ("source", "ALTER TABLE videos ADD COLUMN source TEXT NOT NULL DEFAULT 'local'"),
                      ("online_task_id", "ALTER TABLE videos ADD COLUMN online_task_id TEXT NULL"),
                      ("platform", "ALTER TABLE videos ADD COLUMN platform TEXT NULL"),
-                     ("task_id", "ALTER TABLE videos ADD COLUMN task_id TEXT NULL")
+                     ("task_id", "ALTER TABLE videos ADD COLUMN task_id TEXT NULL"),
+                     ("result_type", "ALTER TABLE videos ADD COLUMN result_type TEXT NOT NULL DEFAULT 'none'"),
+                     ("output_file_path", "ALTER TABLE videos ADD COLUMN output_file_path TEXT NULL"),
+                     ("completed_at", "ALTER TABLE videos ADD COLUMN completed_at TEXT NULL"),
+                     ("source_mtime_utc", "ALTER TABLE videos ADD COLUMN source_mtime_utc INTEGER NOT NULL DEFAULT 0")
                  })
         {
             if (existing.Contains(name)) continue;
@@ -348,7 +356,8 @@ public sealed class QuickCutRepository : IQuickCutRepository
         SELECT id, file_path, file_name, base_name, extension, sort_index, duration_ms, video_codec, audio_codec,
                width, height, avg_fps, nominal_fps, is_vfr, file_size_bytes, status, playback_position_ms,
                in_point_ms, out_point_ms, next_clip_number, error_message, updated_at,
-               source, online_task_id, platform, task_id
+               source, online_task_id, platform, task_id,
+               result_type, output_file_path, completed_at, source_mtime_utc
         FROM videos
         """;
 
@@ -379,7 +388,11 @@ public sealed class QuickCutRepository : IQuickCutRepository
         Source = r.IsDBNull(22) || !string.Equals(r.GetString(22), "online", StringComparison.OrdinalIgnoreCase) ? VideoSource.Local : VideoSource.Online,
         OnlineTaskId = r.IsDBNull(23) ? null : r.GetString(23),
         Platform = r.IsDBNull(24) ? null : r.GetString(24),
-        TaskId = r.IsDBNull(25) ? null : r.GetString(25)
+        TaskId = r.IsDBNull(25) ? null : r.GetString(25),
+        ResultKind = r.IsDBNull(26) ? VideoResultKind.None : ClipExportStatusExtensions.ParseResultKey(r.GetString(26)),
+        OutputFilePath = r.IsDBNull(27) ? null : r.GetString(27),
+        CompletedAt = ParseNullableDate(r.IsDBNull(28) ? null : r.GetString(28)),
+        SourceModifiedUtcTicks = r.IsDBNull(29) ? 0 : r.GetInt64(29)
     };
 
     public async Task<IReadOnlyList<VideoItem>> GetVideosAsync(VideoSource source = VideoSource.Local, CancellationToken ct = default)
@@ -428,9 +441,11 @@ public sealed class QuickCutRepository : IQuickCutRepository
         cmd.CommandText = """
             INSERT INTO videos (id, file_path, file_name, base_name, extension, sort_index, duration_ms, video_codec, audio_codec,
                 width, height, avg_fps, nominal_fps, is_vfr, file_size_bytes, status, playback_position_ms, in_point_ms, out_point_ms,
-                next_clip_number, error_message, updated_at, source, online_task_id, platform, task_id)
+                next_clip_number, error_message, updated_at, source, online_task_id, platform, task_id,
+                result_type, output_file_path, completed_at, source_mtime_utc)
             VALUES ($id, $path, $fileName, $base, $ext, $sort, $dur, $vc, $ac, $w, $h, $avgFps, $nomFps, $vfr, $size, $status,
-                $pos, $inp, $outp, $next, $err, $now, $source, $taskId, $platform, $taskIdLocal)
+                $pos, $inp, $outp, $next, $err, $now, $source, $taskId, $platform, $taskIdLocal,
+                $resultType, $outputPath, $completedAt, $sourceMtime)
             """;
         AddVideoParams(cmd, v);
         await cmd.ExecuteNonQueryAsync(ct);
@@ -464,6 +479,10 @@ public sealed class QuickCutRepository : IQuickCutRepository
         cmd.Parameters.AddWithValue("$taskId", (object?)v.OnlineTaskId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$platform", (object?)v.Platform ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$taskIdLocal", (object?)v.TaskId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$resultType", v.ResultKind.ToKey());
+        cmd.Parameters.AddWithValue("$outputPath", (object?)v.OutputFilePath ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$completedAt", (object?)DateText(v.CompletedAt) ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$sourceMtime", v.SourceModifiedUtcTicks);
     }
 
     public async Task UpdateVideoAsync(VideoItem v, CancellationToken ct = default)
@@ -475,7 +494,9 @@ public sealed class QuickCutRepository : IQuickCutRepository
                 duration_ms = $dur, video_codec = $vc, audio_codec = $ac, width = $w, height = $h, avg_fps = $avgFps,
                 nominal_fps = $nomFps, is_vfr = $vfr, file_size_bytes = $size, status = $status, playback_position_ms = $pos,
                 in_point_ms = $inp, out_point_ms = $outp, next_clip_number = $next, error_message = $err, updated_at = $now,
-                source = $source, online_task_id = $taskId, platform = $platform, task_id = $taskIdLocal
+                source = $source, online_task_id = $taskId, platform = $platform, task_id = $taskIdLocal,
+                result_type = $resultType, output_file_path = $outputPath, completed_at = $completedAt,
+                source_mtime_utc = $sourceMtime
             WHERE id = $id
             """;
         AddVideoParams(cmd, v);

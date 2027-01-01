@@ -100,10 +100,8 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="输出文件夹" FontSize="13" VerticalAlignment="Center" />
-                                <TextBox Grid.Column="1" Height="36" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}"
-                                         ToolTip="导出片段放在这里，不能与输入文件夹相同" />
-                                <Button Grid.Column="2" Content="浏览…" Style="{StaticResource SecondaryButtonStyle}" Height="36" Padding="12,0"
-                                        Margin="8,0,0,0" Command="{Binding BrowseLocalOutputCommand}" />
+                                <TextBox Grid.Column="1" Height="36" Text="{Binding OutputDirectory, Mode=OneWay}" IsReadOnly="True"
+                                         ToolTip="自动推导：原文件夹同级的「原文件夹名称_处理后」；原文件夹始终保持原样" />
                             </Grid>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                                 <CheckBox Content="包含子文件夹（递归扫描）" IsChecked="{Binding Recursive, Mode=TwoWay}" VerticalAlignment="Center" />

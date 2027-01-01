@@ -15,6 +15,14 @@ public enum VideoStatus
     CompletedWithErrors = 3
 }
 
+/// <summary>原视频在「_处理后」文件夹中的处理结果：trimmed = 已导出保留片段；full_saved = 原视频完整保留。</summary>
+public enum VideoResultKind
+{
+    None = 0,
+    Trimmed = 1,
+    FullSaved = 2
+}
+
 public enum ClipExportStatus
 {
     NotExported = 0,
@@ -43,5 +51,26 @@ public static class ClipExportStatusExtensions
         VideoStatus.Completed => "已处理",
         VideoStatus.CompletedWithErrors => "有失败片段",
         _ => "未知"
+    };
+
+    public static string ToKey(this VideoResultKind kind) => kind switch
+    {
+        VideoResultKind.Trimmed => "trimmed",
+        VideoResultKind.FullSaved => "full_saved",
+        _ => "none"
+    };
+
+    public static VideoResultKind ParseResultKey(string? key) => (key ?? "").Trim().ToLowerInvariant() switch
+    {
+        "trimmed" => VideoResultKind.Trimmed,
+        "full_saved" => VideoResultKind.FullSaved,
+        _ => VideoResultKind.None
+    };
+
+    public static string ToDisplayText(this VideoResultKind kind) => kind switch
+    {
+        VideoResultKind.Trimmed => "已处理（放弃原片段）",
+        VideoResultKind.FullSaved => "已处理（保留原片段）",
+        _ => ""
     };
 }

@@ -54,4 +54,22 @@ public static class PathSafety
             return new(false, "输出文件夹不能放在输入文件夹内部，否则导出的片段可能被再次扫描。");
         return new(true, "");
     }
+
+    public const string ProcessedFolderSuffix = "_处理后";
+
+    /// <summary>
+    /// 原文件夹同级的「原文件夹名称_处理后」输出目录：输入文件夹始终原样保留，
+    /// 所有保留片段 / 完整视频只写入这个同级目录，不移动、重命名或删除任何原始文件。
+    /// </summary>
+    public static string BuildProcessedDirectory(string? inputDirectory)
+    {
+        var input = NormalizeDirectory(inputDirectory ?? "");
+        if (input.Length == 0) return "";
+        var trimmed = input.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var name = Path.GetFileName(trimmed);
+        if (string.IsNullOrWhiteSpace(name)) return "";
+        var parent = Path.GetDirectoryName(trimmed);
+        var target = name + ProcessedFolderSuffix;
+        return string.IsNullOrEmpty(parent) ? target : Path.Combine(parent, target);
+    }
 }

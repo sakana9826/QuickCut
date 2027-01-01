@@ -252,9 +252,9 @@ public class PersistenceTests
         foreach (var name in new[] { "10_夜景.mp4", "2_葛仙村.mp4", "1_重庆.mov", "说明.txt" })
             await File.WriteAllTextAsync(Path.Combine(input, name), "x");
         await File.WriteAllTextAsync(Path.Combine(sub, "3_子目录.mkv"), "x");
-        var output = Path.Combine(ws.Root, "out");
+        var output = Path.Combine(ws.Root, "input_处理后");
 
-        var first = await ws.SyncService.SyncAsync(input, output, recursive: false);
+        var first = await ws.SyncService.SyncAsync(input, recursive: false);
         Assert.Equal(3, first.AddedCount);
         Assert.Equal(0, first.RemovedCount);
         Assert.Equal(new[] { "1_重庆.mov", "2_葛仙村.mp4", "10_夜景.mp4" }, first.Videos.Select(v => v.FileName).ToArray());
@@ -276,7 +276,7 @@ public class PersistenceTests
         await ws.Repo.SetCurrentVideoAsync(v2.Id);
 
         // 不递归重扫：保留 ID、状态、片段、编号
-        var second = await ws.SyncService.SyncAsync(input + Path.DirectorySeparatorChar, output, recursive: false);
+        var second = await ws.SyncService.SyncAsync(input + Path.DirectorySeparatorChar, recursive: false);
         Assert.Equal(0, second.AddedCount);
         Assert.Equal(0, second.RemovedCount);
         Assert.Equal(first.Videos.Select(v => v.Id), second.Videos.Select(v => v.Id));
@@ -288,29 +288,30 @@ public class PersistenceTests
         Assert.Single(await ws.Repo.GetClipsAsync(v2.Id));
 
         // 递归重扫：子目录新视频加入，原有进度不变
-        var third = await ws.SyncService.SyncAsync(input, output, recursive: true);
+        var third = await ws.SyncService.SyncAsync(input, recursive: true);
         Assert.Equal(1, third.AddedCount);
         Assert.Equal(4, third.Videos.Count);
         Assert.Contains(third.Videos, v => v.FileName == "3_子目录.mkv");
         Assert.Equal(4, third.Videos.Single(v => v.Id == v2.Id).NextClipNumber);
 
-        // 删除一个源文件后重扫：对应记录与片段移除
+        // 外部移除源文件后重扫：只返回仍扫描到的视频，不删除历史记录与片段
         File.Delete(Path.Combine(input, "2_葛仙村.mp4"));
-        var fourth = await ws.SyncService.SyncAsync(input, output, recursive: true);
-        Assert.Equal(1, fourth.RemovedCount);
+        var fourth = await ws.SyncService.SyncAsync(input, recursive: true);
+        Assert.Equal(0, fourth.RemovedCount);
         Assert.DoesNotContain(fourth.Videos, v => v.Id == v2.Id);
-        Assert.Empty(await ws.Repo.GetClipsAsync(v2.Id));
+        Assert.Single(await ws.Repo.GetClipsAsync(v2.Id));
         Assert.Null(fourth.Project.CurrentVideoId);
 
         // 更换输入目录：开启新项目，旧视频不保留
         var input2 = Path.Combine(ws.Root, "input2");
         Directory.CreateDirectory(input2);
         await File.WriteAllTextAsync(Path.Combine(input2, "新项目.avi"), "x");
-        var fifth = await ws.SyncService.SyncAsync(input2, output, recursive: false);
+        var fifth = await ws.SyncService.SyncAsync(input2, recursive: false);
         Assert.Equal(1, fifth.AddedCount);
         var only = Assert.Single(fifth.Videos);
         Assert.Equal("新项目.avi", only.FileName);
-        Assert.Equal(1, (await ws.Repo.GetVideosAsync()).Count);
+        // 历史记录不因切换输入目录而被清理
+        Assert.Contains(await ws.Repo.GetVideosAsync(), v => v.Id == v2.Id);
     }
 
     [Fact]
@@ -321,8 +322,9 @@ public class PersistenceTests
         Directory.CreateDirectory(input);
         await File.WriteAllTextAsync(Path.Combine(input, "a.mp4"), "x");
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => ws.SyncService.SyncAsync(input, input, false));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => ws.SyncService.SyncAsync(input, Path.Combine(input, "out"), false));
-        await Assert.ThrowsAsync<DirectoryNotFoundException>(() => ws.SyncService.SyncAsync(Path.Combine(ws.Root, "missing"), ws.OutputDir, false));
+        await Assert.ThrowsAsync<DirectoryNotFoundException>(() => ws.SyncService.SyncAsync(Path.Combine(ws.Root, "missing"), false));
+        Assert.Equal(Path.Combine(ws.Root, "input_处理后"), PathSafety.BuildProcessedDirectory(input));
+        Assert.NotEqual(input, PathSafety.BuildProcessedDirectory(input));
+        Assert.False(PathSafety.IsSubdirectory(PathSafety.BuildProcessedDirectory(input), input));
     }
 }

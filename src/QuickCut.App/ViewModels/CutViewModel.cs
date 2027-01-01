@@ -21,6 +21,7 @@ public sealed class CutViewModel : ObservableObject
     private readonly IQuickCutRepository _repo;
     private readonly IMediaAnalyzer _analyzer;
     private readonly IClipExportService _exporter;
+    private readonly IFullVideoExportService _fullExporter;
     private readonly IVlcPlaybackService _playback;
     private readonly IThumbnailService _thumbnails;
     private readonly ISettingsService _settingsService;
@@ -60,6 +61,7 @@ public sealed class CutViewModel : ObservableObject
         IQuickCutRepository repo,
         IMediaAnalyzer analyzer,
         IClipExportService exporter,
+        IFullVideoExportService fullExporter,
         IVlcPlaybackService playback,
         IThumbnailService thumbnails,
         ISettingsService settingsService,
@@ -71,6 +73,7 @@ public sealed class CutViewModel : ObservableObject
         _repo = repo;
         _analyzer = analyzer;
         _exporter = exporter;
+        _fullExporter = fullExporter;
         _playback = playback;
         _thumbnails = thumbnails;
         _settingsService = settingsService;
@@ -120,14 +123,14 @@ public sealed class CutViewModel : ObservableObject
         RetryClipCommand = new AsyncRelayCommand<ClipCardViewModel>(RetryClipAsync, c => c is not null && !IsExporting, OnCommandError);
         SelectClipCommand = new RelayCommand<ClipCardViewModel>(SelectClip, c => c is not null);
         EditClipCommand = new AsyncRelayCommand<ClipCardViewModel>(EditClipAsync, c => c is not null && !IsExporting && CanControl, OnCommandError);
-        CompleteVideoCommand = new AsyncRelayCommand(CompleteVideoAsync, () => !IsExporting && !IsLoadingVideo, OnCommandError);
+        KeepOriginalCommand = new AsyncRelayCommand(CompleteKeepOriginalAsync, () => !IsExporting && !IsLoadingVideo, OnCommandError);
+        DropOriginalCommand = new AsyncRelayCommand(CompleteDropOriginalAsync, () => !IsExporting && !IsLoadingVideo, OnCommandError);
         CancelExportCommand = new RelayCommand(CancelExport, () => IsExporting && CanCancelExport);
         RetryAllFailedCommand = new AsyncRelayCommand(RetryRemainingAsync, () => !IsExporting, OnCommandError);
         RetryFailedItemCommand = new AsyncRelayCommand<ExportFailureViewModel>(RetryFailedItemAsync, f => f is not null && !IsExporting, OnCommandError);
         CloseExportResultCommand = new RelayCommand(() => ShowExportResult = false);
         ExportResultNextCommand = new AsyncRelayCommand(GoNextFromResultAsync, () => !IsExporting, OnCommandError);
         AbandonVideoCommand = new AsyncRelayCommand(AbandonVideoAsync, () => _current is not null && !IsLoadingVideo, OnCommandError);
-        DeleteVideoCommand = new AsyncRelayCommand(DeleteVideoAsync, () => _current is not null && !IsLoadingVideo, OnCommandError);
     }
 
     /// <summary>当前粗剪会话所属的本地文件夹任务 ID（旧版单一本地项目 / 在线会话为 null）。</summary>
@@ -271,8 +274,8 @@ public sealed class CutViewModel : ObservableObject
             return $"{_current.Width}×{_current.Height} · {fps} fps{vfr} · {vcodec} / {acodec} · {TimeFormatter.Format(_current.DurationMs)}";
         }
     }
-    public string VideoStatusText => _current?.Status.ToDisplayText() ?? "";
-    public Brush VideoStatusBrush => BrushHelper.ForVideoStatus(_current?.Status ?? VideoStatus.Pending);
+    public string VideoStatusText => _current?.StatusDisplayText ?? "";
+    public Brush VideoStatusBrush => BrushHelper.ForVideoStatus(_current?.ResultKind == VideoResultKind.None ? (_current?.Status ?? VideoStatus.Pending) : VideoStatus.Completed);
     public string VideoErrorText => _loadError ?? _current?.ErrorMessage ?? "";
     public bool HasVideoError => !string.IsNullOrEmpty(_loadError);
 
@@ -555,6 +558,8 @@ public sealed class CutViewModel : ObservableObject
     public string ExportFileName { get => _exportFileName; private set => SetProperty(ref _exportFileName, value); }
     private string _exportDetailText = "";
     public string ExportDetailText { get => _exportDetailText; private set => SetProperty(ref _exportDetailText, value); }
+    private string _exportOverlayTitle = "正在导出片段（Stream Copy）";
+    public string ExportOverlayTitle { get => _exportOverlayTitle; private set => SetProperty(ref _exportOverlayTitle, value); }
 
     private bool _showExportResult;
     public bool ShowExportResult
@@ -615,14 +620,14 @@ public sealed class CutViewModel : ObservableObject
     public AsyncRelayCommand<ClipCardViewModel> RetryClipCommand { get; }
     public RelayCommand<ClipCardViewModel> SelectClipCommand { get; }
     public AsyncRelayCommand<ClipCardViewModel> EditClipCommand { get; }
-    public AsyncRelayCommand CompleteVideoCommand { get; }
+    public AsyncRelayCommand KeepOriginalCommand { get; }
+    public AsyncRelayCommand DropOriginalCommand { get; }
     public RelayCommand CancelExportCommand { get; }
     public AsyncRelayCommand RetryAllFailedCommand { get; }
     public AsyncRelayCommand<ExportFailureViewModel> RetryFailedItemCommand { get; }
     public RelayCommand CloseExportResultCommand { get; }
     public AsyncRelayCommand ExportResultNextCommand { get; }
     public AsyncRelayCommand AbandonVideoCommand { get; }
-    public AsyncRelayCommand DeleteVideoCommand { get; }
 
     // ===== 生命周期 =====
     public async Task LoadAsync(ProjectState project, IReadOnlyList<VideoItem> videos, AppSettings settings)
@@ -832,9 +837,13 @@ public sealed class CutViewModel : ObservableObject
             try { await _repo.SetCurrentVideoAsync(video.Id); } catch (Exception ex) { Log.Warning(ex, "保存当前视频失败"); }
             await UpdateTaskStateAsync(ProjectTaskStatus.Cutting, video.Id);
 
-            if (video.Status == VideoStatus.Pending)
+            if (video.Status == VideoStatus.Pending ||
+                (video.Status == VideoStatus.CompletedWithErrors && video.ResultKind == VideoResultKind.None) ||
+                (video.Status == VideoStatus.Completed && video.ResultKind == VideoResultKind.None))
             {
                 video.Status = VideoStatus.InProgress;
+                video.ResultKind = VideoResultKind.None;
+                video.CompletedAt = null;
                 video.UpdatedAt = DateTimeOffset.Now;
                 try { await _repo.UpdateVideoAsync(video); } catch (Exception ex) { Log.Warning(ex, "更新视频状态失败"); }
                 row.Refresh();
@@ -1329,6 +1338,10 @@ public sealed class CutViewModel : ObservableObject
             await _repo.AddClipAsync(clip, selectedTags.Select(t => t.Id).ToList());
             video.NextClipNumber = number + 1;
             video.Status = VideoStatus.InProgress;
+            video.ResultKind = VideoResultKind.None;
+            video.OutputFilePath = null;
+            video.CompletedAt = null;
+            video.ErrorMessage = null;
             video.InPointMs = null;
             video.OutPointMs = null;
             video.UpdatedAt = now;
@@ -1523,6 +1536,18 @@ public sealed class CutViewModel : ObservableObject
         {
             try { if (File.Exists(card.Clip.ThumbnailPath)) File.Delete(card.Clip.ThumbnailPath); } catch { /* 忽略 */ }
         }
+        if (_current is not null && _current.Status == VideoStatus.Completed && _current.ResultKind != VideoResultKind.None)
+        {
+            _current.Status = VideoStatus.InProgress;
+            _current.ResultKind = VideoResultKind.None;
+            _current.OutputFilePath = null;
+            _current.CompletedAt = null;
+            _current.UpdatedAt = DateTimeOffset.Now;
+            try { await _repo.UpdateVideoAsync(_current); } catch (Exception ex) { Log.Warning(ex, "重置视频完成状态失败"); }
+            _currentRow?.Refresh();
+            await RefreshTaskStatsAsync();
+            RaiseCurrentVideoProps();
+        }
         RaiseClipProps();
         RaiseCurrentVideoProps();
         SetStatus($"已删除片段 {card.NumberText}（编号不重排；其余片段保持原编号）", StatusTone.Info);
@@ -1541,7 +1566,7 @@ public sealed class CutViewModel : ObservableObject
         if (card is null || IsExporting) return;
         var target = _clips.FirstOrDefault(c => c.Id == card.Id);
         if (target is null) return;
-        await RunExportAsync(new[] { target });
+        await RunCompletionAsync(new[] { target }, _pendingKeepOriginal);
     }
 
     // ===== 完成当前视频 / 导出 =====
@@ -1552,7 +1577,15 @@ public sealed class CutViewModel : ObservableObject
         return idx >= 0 && idx + 1 < Videos.Count ? Videos[idx + 1] : null;
     }
 
-    private async Task CompleteVideoAsync()
+    private bool _pendingKeepOriginal;
+
+    /// <summary>保留原片段：完整原视频 + 已筛选片段一起导出到「_处理后」，全部成功才标记 full_saved / 已完成。</summary>
+    private Task CompleteKeepOriginalAsync() => CompleteWithModeAsync(keepOriginal: true);
+
+    /// <summary>放弃原片段：只把已筛选片段导出到「_处理后」，全部成功才标记 trimmed / 已完成；没有筛选片段则不允许放弃。</summary>
+    private Task CompleteDropOriginalAsync() => CompleteWithModeAsync(keepOriginal: false);
+
+    private async Task CompleteWithModeAsync(bool keepOriginal)
     {
         if (_current is null || IsExporting) return;
         if (IsLoadingVideo) { SetStatus("视频还在分析中，请稍候再导出。", StatusTone.Info); return; }
@@ -1562,57 +1595,40 @@ public sealed class CutViewModel : ObservableObject
             return;
         }
 
-        if (_clips.Count == 0)
+        _pendingKeepOriginal = keepOriginal;
+        if (!keepOriginal && _clips.Count == 0)
         {
-            bool skip = _dialogs.Confirm("没有可导出的片段",
-                $"「{_current.FileName}」还没有任何片段。\n\n是否跳过导出，把它标记为已处理并进入下一个视频？",
-                "跳过并继续", "留在当前");
-            if (!skip) return;
-            await SkipCurrentAsync();
+            string msg = "还没有筛选出任何片段：放弃原片段不会导出任何内容。请先按 I / O 标记片段，或点「保留」把原视频保存到「_处理后」。";
+            ShowToastNow("✗ " + msg, true);
+            SetStatus(msg, StatusTone.Warning);
             return;
         }
 
-        await RunExportAsync(_clips.OrderBy(c => c.Number).ToList());
+        await RunCompletionAsync(_clips.OrderBy(c => c.Number).ToList(), keepOriginal);
     }
 
-    private async Task SkipCurrentAsync()
+    /// <summary>
+    /// 统一完成流程：
+    /// - 先导出 targets 中尚未成功导出的筛选片段（Stream Copy）；
+    /// - 若 keepOriginal = true，再把原视频原样复制到「_处理后」并校验（只读原文件，不移动/重命名/删除）；
+    /// - 只有「所有筛选片段都已导出且文件存在」+（保留模式）「完整视频复制校验成功」，才标记完成并写入 trimmed / full_saved；
+    /// - 任何失败 / 取消都保持未完成（处理中），可再次点击「保留 / 放弃」或重试缺失片段恢复。
+    /// </summary>
+    private async Task RunCompletionAsync(IReadOnlyList<ClipItem> targets, bool keepOriginal)
     {
-        if (_current is null) return;
-        _current.Status = VideoStatus.Completed;
-        _current.ErrorMessage = null;
-        _current.UpdatedAt = DateTimeOffset.Now;
-        try { await _repo.UpdateVideoAsync(_current); } catch (Exception ex) { Log.Warning(ex, "保存跳过状态失败"); }
-        _currentRow?.Refresh();
-        RaiseCurrentVideoProps();
-        _autoAdvanceTimer.Stop();
-        bool hasNext = GetNextRow() is not null || NextVideoProvider is not null;
-        if (hasNext)
-        {
-            ShowToastNow($"已跳过「{_current.FileName}」（无片段）· 即将进入下一个视频…", false);
-            _autoAdvanceTimer.Start();
-        }
-        else
-        {
-            ShowToastNow("已跳过（无片段）· 全部视频已处理完成", false);
-            SetStatus("全部视频已处理完成。", StatusTone.Success);
-        }
-    }
-
-    private async Task RunExportAsync(IReadOnlyList<ClipItem> targets)
-    {
-        if (_current is null || IsExporting || targets.Count == 0) return;
+        if (_current is null || IsExporting) return;
         var source = _current;
 
         var outputDir = _project.OutputDirectory;
         if (string.IsNullOrWhiteSpace(outputDir))
         {
-            SetStatus("还没有设置输出文件夹，请返回首页选择输出文件夹后再导出。", StatusTone.Error);
+            SetStatus("还没有设置输出文件夹，请返回首页选择输入文件夹后再导出。", StatusTone.Error);
             return;
         }
         outputDir = PathSafety.NormalizeDirectory(outputDir);
         if (PathSafety.AreSameDirectory(outputDir, Path.GetDirectoryName(source.FilePath) ?? ""))
         {
-            SetStatus("输出文件夹不能和原视频所在文件夹相同，请返回首页修改输出文件夹。", StatusTone.Error);
+            SetStatus("输出文件夹不能和原视频所在文件夹相同（原文件夹必须保持原样）。", StatusTone.Error);
             return;
         }
         if (!File.Exists(source.FilePath))
@@ -1620,6 +1636,28 @@ public sealed class CutViewModel : ObservableObject
             SetStatus("找不到原视频文件，无法导出：" + source.FilePath, StatusTone.Error);
             return;
         }
+
+        // 恢复保护：已标记导出但磁盘文件缺失的片段重置为失败，允许本次重新导出
+        bool anyReset = false;
+        foreach (var clip in _clips.Where(c => c.ExportStatus == ClipExportStatus.Exported &&
+                     (string.IsNullOrWhiteSpace(c.ExportedPath) || !File.Exists(c.ExportedPath))))
+        {
+            clip.ExportStatus = ClipExportStatus.Failed;
+            clip.ExportError = "导出文件不存在，正在重新导出";
+            clip.ExportedPath = null;
+            clip.ExportedAt = null;
+            clip.TempPath = null;
+            clip.UpdatedAt = DateTimeOffset.Now;
+            try { await _repo.UpdateClipAsync(clip, null); } catch (Exception ex) { Log.Warning(ex, "重置缺失片段状态失败"); }
+            anyReset = true;
+        }
+        if (anyReset) { try { await ReloadClipsAsync(); } catch (Exception ex) { Log.Warning(ex, "重载片段失败"); } }
+
+        var targetIds = new HashSet<string>(targets.Select(t => t.Id), StringComparer.OrdinalIgnoreCase);
+        var exportTargets = _clips
+            .Where(c => targetIds.Contains(c.Id) && c.ExportStatus != ClipExportStatus.Exported)
+            .OrderBy(c => c.Number)
+            .ToList();
 
         if (_playback.IsPlaying) _playback.Pause();
         _autoAdvanceTimer.Stop();
@@ -1629,38 +1667,84 @@ public sealed class CutViewModel : ObservableObject
 
         _exportCts = new CancellationTokenSource();
         ActiveExportTaskInternal = null;
+        ExportOverlayTitle = keepOriginal
+            ? (exportTargets.Count > 0 ? "正在导出筛选片段并保留原视频" : "正在保留原视频")
+            : "正在导出筛选片段（Stream Copy）";
         IsExporting = true;
         CanCancelExport = true;
         ExportOverallPercent = 0;
         ExportClipPercent = 0;
         ExportStatusText = "准备导出…";
         ExportFileName = "";
-        ExportDetailText = $"0 / {targets.Count}";
-        SetStatus($"开始导出 {targets.Count} 个片段（Stream Copy，不重新编码）…", StatusTone.Info);
+        ExportDetailText = exportTargets.Count > 0 ? $"0 / {exportTargets.Count}" : "1 / 1";
+        SetStatus(exportTargets.Count > 0
+            ? $"开始导出 {exportTargets.Count} 个筛选片段（Stream Copy，不重新编码）…"
+            : "开始把原视频完整复制到「_处理后」文件夹…", StatusTone.Info);
 
         ExportBatchResult? result = null;
-        var progress = new Progress<ExportProgress>(p =>
-        {
-            if (!IsExporting) return;
-            ExportOverallPercent = Math.Clamp(p.OverallFraction * 100, 0, 100);
-            ExportClipPercent = Math.Clamp(p.ClipFraction * 100, 0, 100);
-            int current = p.Status == ClipExportStatus.Exported ? p.CompletedCount : p.CompletedCount + 1;
-            current = Math.Clamp(current, 1, Math.Max(1, p.TotalCount));
-            ExportDetailText = $"第 {current} / {p.TotalCount} 个 · 片段 #{p.ClipNumber:000}";
-            ExportFileName = p.FileName;
-            if (!string.IsNullOrWhiteSpace(p.Message)) ExportStatusText = p.Message;
-        });
+        FullVideoExportResult? fullResult = null;
+        bool fullAttempted = false;
+        string? unexpectedError = null;
+        bool wasCancelled = false;
 
         try
         {
-            var task = _exporter.ExportBatchAsync(source, targets, outputDir, progress, _exportCts.Token);
-            ActiveExportTaskInternal = task;
-            result = await task;
+            if (exportTargets.Count > 0)
+            {
+                var progress = new Progress<ExportProgress>(p =>
+                {
+                    if (!IsExporting) return;
+                    ExportOverallPercent = Math.Clamp(p.OverallFraction * 100, 0, 100);
+                    ExportClipPercent = Math.Clamp(p.ClipFraction * 100, 0, 100);
+                    int current = p.Status == ClipExportStatus.Exported ? p.CompletedCount : p.CompletedCount + 1;
+                    current = Math.Clamp(current, 1, Math.Max(1, p.TotalCount));
+                    ExportDetailText = $"第 {current} / {p.TotalCount} 个 · 片段 #{p.ClipNumber:000}";
+                    ExportFileName = p.FileName;
+                    if (!string.IsNullOrWhiteSpace(p.Message)) ExportStatusText = p.Message;
+                });
+                var task = _exporter.ExportBatchAsync(source, exportTargets, outputDir, progress, _exportCts.Token);
+                ActiveExportTaskInternal = task;
+                result = await task;
+                wasCancelled = result?.WasCancelled ?? false;
+            }
+
+            // 以数据库为准刷新片段状态
+            try { await ReloadClipsAsync(); } catch (Exception ex) { Log.Warning(ex, "导出后刷新片段失败"); }
+
+            var unresolvedNow = _clips.Where(c =>
+                c.ExportStatus != ClipExportStatus.Exported ||
+                string.IsNullOrWhiteSpace(c.ExportedPath) || !File.Exists(c.ExportedPath)).ToList();
+            if (unresolvedNow.Count == 0 && keepOriginal)
+            {
+                // 所有筛选片段已就绪 → 复制完整原视频并校验
+                fullAttempted = true;
+                ExportOverlayTitle = "正在保留原视频";
+                ExportOverallPercent = 0;
+                ExportClipPercent = 0;
+                ExportStatusText = "准备完整保留原视频…";
+                ExportFileName = source.FileName;
+                ExportDetailText = "1 / 1";
+                var fullProgress = new Progress<ExportProgress>(p =>
+                {
+                    if (!IsExporting) return;
+                    ExportOverallPercent = Math.Clamp(p.OverallFraction * 100, 0, 100);
+                    ExportClipPercent = Math.Clamp(p.ClipFraction * 100, 0, 100);
+                    if (!string.IsNullOrWhiteSpace(p.FileName)) ExportFileName = p.FileName;
+                    if (!string.IsNullOrWhiteSpace(p.Message)) ExportStatusText = p.Message;
+                });
+                var fullTask = _fullExporter.ExportFullAsync(source, outputDir, fullProgress, _exportCts.Token);
+                ActiveExportTaskInternal = fullTask;
+                fullResult = await fullTask;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            wasCancelled = true;
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "导出批次异常");
-            SetStatus("导出过程中出现未预期的错误：" + ex.Message, StatusTone.Error);
+            Log.Error(ex, "导出/保留流程异常");
+            unexpectedError = ex.Message;
         }
         finally
         {
@@ -1673,68 +1757,124 @@ public sealed class CutViewModel : ObservableObject
         CanCancelExport = false;
         if (!_active) return;
 
-        // 以数据库为准刷新片段状态
         try { await ReloadClipsAsync(); } catch (Exception ex) { Log.Warning(ex, "导出后刷新片段失败"); }
+
+        var unresolved = _clips.Where(c =>
+            c.ExportStatus != ClipExportStatus.Exported ||
+            string.IsNullOrWhiteSpace(c.ExportedPath) || !File.Exists(c.ExportedPath))
+            .OrderBy(c => c.Number).ToList();
+        bool allClipsExported = unresolved.Count == 0;
+        bool fullOk = !keepOriginal || (fullResult?.Success == true &&
+                      !string.IsNullOrWhiteSpace(fullResult.OutputPath) && File.Exists(fullResult.OutputPath));
+        bool fullCancelled = keepOriginal && fullAttempted && (fullResult?.Cancelled ?? false);
 
         int success = result?.SuccessCount ?? 0;
         int failed = result?.FailedCount ?? 0;
         int cancelled = result?.CancelledCount ?? 0;
         int already = result?.AlreadyExportedCount ?? 0;
-        bool wasCancelled = result?.WasCancelled ?? false;
         var adjusted = result?.Items.Where(i => i.Success && i.FileNameAdjusted).ToList() ?? new List<ClipExportResult>();
 
-        int exportedTotal = _clips.Count(c => c.ExportStatus == ClipExportStatus.Exported);
-        var unresolved = _clips.Where(c => c.ExportStatus != ClipExportStatus.Exported).OrderBy(c => c.Number).ToList();
-        bool allExported = _clips.Count > 0 && unresolved.Count == 0;
-
-        source.Status = allExported ? VideoStatus.Completed : VideoStatus.CompletedWithErrors;
-        source.ErrorMessage = allExported ? null : (wasCancelled ? "导出已取消，仍有片段未导出" : $"有 {unresolved.Count} 个片段未成功导出");
         source.UpdatedAt = DateTimeOffset.Now;
+
+        // ---------- 情形 1：片段未全部导出 → 保持未完成，展示结果面板 ----------
+        if (!allClipsExported)
+        {
+            bool clipCancelled = wasCancelled || unresolved.Any(c => c.ExportStatus == ClipExportStatus.Cancelled);
+            source.Status = VideoStatus.InProgress;
+            source.ResultKind = VideoResultKind.None;
+            source.OutputFilePath = null;
+            source.CompletedAt = null;
+            source.ErrorMessage = clipCancelled
+                ? "导出已取消，仍有片段未导出，可重新点击「保留 / 放弃」恢复"
+                : $"有 {Math.Max(1, unresolved.Count)} 个片段未成功导出，可重试恢复";
+            if (!string.IsNullOrEmpty(unexpectedError)) source.ErrorMessage += "（" + unexpectedError + "）";
+            try { await _repo.UpdateVideoAsync(source); } catch (Exception ex) { Log.Warning(ex, "保存视频状态失败"); }
+            _currentRow?.Refresh();
+            RaiseCurrentVideoProps();
+            await RefreshTaskStatsAsync();
+
+            ExportResultTitle = clipCancelled ? "导出已取消" : "导出完成，但仍有片段未成功";
+            ExportFailures.Clear();
+            foreach (var c in unresolved) ExportFailures.Add(new ExportFailureViewModel(c));
+            HasExportFailures = ExportFailures.Count > 0;
+            RemainingFailedCount = unresolved.Count;
+            ExportResultSummary = $"本次成功 {success} 个 · 失败 {failed} 个 · 取消 {cancelled} 个" +
+                                  (already > 0 ? $" · 跳过已导出 {already} 个" : "") +
+                                  $" · 当前仍未成功 {unresolved.Count} 个";
+            if (!string.IsNullOrEmpty(result?.BatchError)) ExportResultSummary += $"\n批次错误：{result.BatchError}";
+            if (!string.IsNullOrEmpty(unexpectedError)) ExportResultSummary += $"\n异常：" + unexpectedError;
+            ExportResultAdjustedText = adjusted.Count > 0
+                ? "文件名冲突，以下片段已自动追加后缀（未覆盖已有文件）：" + string.Join("；", adjusted.Select(a => $"{a.RequestedFileName} → {a.FinalFileName}"))
+                : "";
+            ExportResultNextText = GetNextRow() is not null || NextVideoProvider is not null ? "进入下一个视频" : "返回首页";
+            ShowExportResult = true;
+            SetStatus(clipCancelled
+                ? "导出已取消：已完成的片段完整保留，未开始的片段标记为已取消，可稍后重新导出。"
+                : $"导出结束：{unresolved.Count} 个片段未成功，可在列表中单独重新导出。",
+                clipCancelled ? StatusTone.Warning : StatusTone.Error);
+            return;
+        }
+
+        // ---------- 情形 2：保留模式但完整视频复制失败 / 取消 → 保持未完成 ----------
+        if (keepOriginal && !fullOk)
+        {
+            source.Status = VideoStatus.InProgress;
+            source.ResultKind = VideoResultKind.None;
+            source.OutputFilePath = null;
+            source.CompletedAt = null;
+            source.ErrorMessage = fullCancelled
+                ? "已取消保留原视频，原文件未受影响；可再次点击「保留」恢复（已导出的片段不会重复导出）"
+                : (fullResult?.Error ?? unexpectedError ?? "完整保留原视频失败，可再次点击「保留」恢复");
+            try { await _repo.UpdateVideoAsync(source); } catch (Exception ex) { Log.Warning(ex, "保存保留失败状态失败"); }
+            _currentRow?.Refresh();
+            RaiseCurrentVideoProps();
+            await RefreshTaskStatsAsync();
+            ShowToastNow("✗ " + source.ErrorMessage, true);
+            SetStatus(source.ErrorMessage, fullCancelled ? StatusTone.Warning : StatusTone.Error);
+            return;
+        }
+
+        // ---------- 情形 3：必要导出全部成功 → 才标记完成 ----------
+        int exportedTotal = _clips.Count(c => c.ExportStatus == ClipExportStatus.Exported);
+        source.Status = VideoStatus.Completed;
+        source.ResultKind = keepOriginal ? VideoResultKind.FullSaved : VideoResultKind.Trimmed;
+        source.OutputFilePath = keepOriginal
+            ? fullResult!.OutputPath
+            : (_clips.OrderBy(c => c.Number).FirstOrDefault()?.ExportedPath ?? outputDir);
+        source.CompletedAt = DateTimeOffset.Now;
+        source.ErrorMessage = null;
         try { await _repo.UpdateVideoAsync(source); } catch (Exception ex) { Log.Warning(ex, "保存视频状态失败"); }
         _currentRow?.Refresh();
         RaiseCurrentVideoProps();
         await RefreshTaskStatsAsync();
 
-        if (allExported)
+        string summary;
+        if (keepOriginal)
         {
-            bool hasNext = GetNextRow() is not null || NextVideoProvider is not null;
-            string summary = $"已导出 {exportedTotal} 个片段全部成功";
-            if (already > 0) summary += $"（本次新导出 {success} 个，{already} 个此前已导出）";
-            if (adjusted.Count > 0) summary += $" · {adjusted.Count} 个因重名自动改名";
-            if (hasNext)
-            {
-                ShowToastNow("✓ " + summary + " · 即将进入下一个视频…", false);
-                SetStatus(summary + " · 正在进入下一个视频…", StatusTone.Success);
-                _autoAdvanceTimer.Stop();
-                _autoAdvanceTimer.Start();
-            }
-            else
-            {
-                ShowToastNow("✓ " + summary + " · 全部视频已处理完成", false);
-                SetStatus(summary + " · 已经是最后一个视频，全部处理完成。", StatusTone.Success);
-            }
-            return;
+            summary = exportedTotal > 0
+                ? $"已保留原片段：完整视频 + {exportedTotal} 个筛选片段全部成功导出到「_处理后」· 标记 full_saved"
+                : $"已保留原片段：完整视频已成功导出到「_处理后」· 标记 full_saved";
+            if (fullResult!.FileNameAdjusted) summary += $"（原视频重名，已另存为 {fullResult.FinalFileName}）";
         }
+        else
+        {
+            summary = $"已放弃原片段：{exportedTotal} 个筛选片段全部成功导出到「_处理后」· 标记 trimmed";
+        }
+        if (adjusted.Count > 0) summary += $" · {adjusted.Count} 个因重名自动改名";
 
-        // 有失败/取消：显示结果面板，保留在当前视频供重试
-        ExportResultTitle = wasCancelled ? "导出已取消" : "导出完成，但仍有片段未成功";
-        ExportFailures.Clear();
-        foreach (var c in unresolved) ExportFailures.Add(new ExportFailureViewModel(c));
-        HasExportFailures = ExportFailures.Count > 0;
-        RemainingFailedCount = unresolved.Count;
-        ExportResultSummary = $"本次成功 {success} 个 · 失败 {failed} 个 · 取消 {cancelled} 个" +
-                              (already > 0 ? $" · 跳过已导出 {already} 个" : "") +
-                              $" · 当前仍未成功 {unresolved.Count} 个";
-        if (!string.IsNullOrEmpty(result?.BatchError)) ExportResultSummary += $"\n批次错误：{result.BatchError}";
-        ExportResultAdjustedText = adjusted.Count > 0
-            ? "文件名冲突，以下片段已自动追加后缀（未覆盖已有文件）：" + string.Join("；", adjusted.Select(a => $"{a.RequestedFileName} → {a.FinalFileName}"))
-            : "";
-        ExportResultNextText = GetNextRow() is not null || NextVideoProvider is not null ? "进入下一个视频" : "返回首页";
-        ShowExportResult = true;
-        SetStatus(wasCancelled
-            ? "导出已取消：已完成的片段完整保留，未开始的片段标记为已取消，可稍后重新导出。"
-            : $"导出结束：{unresolved.Count} 个片段未成功，可在列表中单独重新导出。",
-            wasCancelled ? StatusTone.Warning : StatusTone.Error);
+        bool hasNext = GetNextRow() is not null || NextVideoProvider is not null;
+        if (hasNext)
+        {
+            ShowToastNow("✓ " + summary + " · 即将进入下一个视频…", false);
+            SetStatus(summary + " · 正在进入下一个视频…", StatusTone.Success);
+            _autoAdvanceTimer.Stop();
+            _autoAdvanceTimer.Start();
+        }
+        else
+        {
+            ShowToastNow("✓ " + summary + " · 全部视频已处理完成", false);
+            SetStatus(summary + " · 已经是最后一个视频，全部处理完成。", StatusTone.Success);
+        }
     }
 
     private Task? ActiveExportTaskInternal { get; set; }
@@ -1753,7 +1893,8 @@ public sealed class CutViewModel : ObservableObject
         var targets = _clips.Where(c => c.ExportStatus != ClipExportStatus.Exported).OrderBy(c => c.Number).ToList();
         ShowExportResult = false;
         if (targets.Count == 0) { SetStatus("所有片段都已导出成功。", StatusTone.Success); return; }
-        await RunExportAsync(targets);
+        // 按上次选择的完成方式继续（保留原片段 / 放弃原片段），再次校验所有必要导出
+        await RunCompletionAsync(targets, _pendingKeepOriginal);
     }
 
     private async Task RetryFailedItemAsync(ExportFailureViewModel? item)
@@ -1762,7 +1903,7 @@ public sealed class CutViewModel : ObservableObject
         var target = _clips.FirstOrDefault(c => c.Id == item.Clip.Id);
         if (target is null) return;
         ShowExportResult = false;
-        await RunExportAsync(new[] { target });
+        await RunCompletionAsync(new[] { target }, _pendingKeepOriginal);
     }
 
     private async Task GoNextFromResultAsync()
@@ -1890,13 +2031,13 @@ public sealed class CutViewModel : ObservableObject
             return;
         }
 
-        // 3) 视频记录：有已导出片段则保留记录并标记完成；否则从处理队列移除记录（片段级联删除，磁盘文件不动）
+        // 3) 视频记录：有已导出片段则保留记录（不把放弃误标为完成，完成只能由必要导出全部成功来确认）；
+        //    否则仅从任务队列移除数据库记录（原始视频文件绝不动）
         bool keepRecord = exportedNow.Count > 0;
         try
         {
             if (keepRecord)
             {
-                video.Status = VideoStatus.Completed;
                 video.InPointMs = null;
                 video.OutPointMs = null;
                 video.ErrorMessage = null;
@@ -1936,154 +2077,6 @@ public sealed class CutViewModel : ObservableObject
         await RefreshTaskStatsAsync();
 
         string doneText = $"已放弃「{video.FileName}」" + (exportedNow.Count > 0 ? $"（保留 {exportedNow.Count} 个已导出片段）" : "");
-        Log.Information("[Cut] {Text}", doneText);
-        ShowToastNow(doneText, false);
-        SetStatus(doneText + " · 正在切换到下一个视频…", StatusTone.Info);
-        await AdvanceAfterAbandonAsync();
-    }
-
-    /// <summary>
-    /// 删除当前视频：二次确认后把原始视频文件移入 Windows 回收站（可还原，不永久删除）；
-    /// 清理未导出片段记录、停止播放并移除视频记录；已成功导出的片段与磁盘文件保留。
-    /// 完成后自动加载下一个视频，没有下一个则返回首页。
-    /// </summary>
-    private async Task DeleteVideoAsync()
-    {
-        if (_current is null || IsLoadingVideo) return;
-        var video = _current;
-        if (IsExporting) _autoAdvanceTimer.Stop();
-
-        var exportedBefore = _clips.Count(c => c.ExportStatus == ClipExportStatus.Exported);
-        string sourceHint = video.IsOnline ? "（在线任务的下载缓存文件）" : "";
-        string message = $"确定删除当前视频「{video.FileName}」吗？{sourceHint}\n\n" +
-                         "原始视频文件会移入 Windows 回收站（不是永久删除，可从回收站还原）。" +
-                         "未导出的片段记录将一并清理。";
-        if (exportedBefore > 0)
-            message += $"\n\n该视频已有 {exportedBefore} 个片段成功导出：这些已导出的片段记录与磁盘文件会完整保留。";
-        if (IsExporting)
-            message += "\n\n当前正在导出：确认后会先安全取消正在进行的导出（已完成的片段不受影响）。";
-        if (!_dialogs.Confirm("删除视频？", message, "移入回收站", "取消", danger: true)) return;
-
-        // 1) 正在导出：先安全取消并等待当前任务收尾
-        if (IsExporting)
-        {
-            try { _exportCts?.Cancel(); } catch { /* 忽略 */ }
-            if (ActiveExportTaskInternal is not null)
-            {
-                try { await Task.WhenAny(ActiveExportTaskInternal, Task.Delay(8000)); } catch { /* 忽略 */ }
-            }
-            for (int i = 0; i < 60 && IsExporting; i++) await Task.Delay(100);
-            if (IsExporting)
-            {
-                SetStatus("导出尚未安全停止，请稍候再试一次删除视频。", StatusTone.Warning);
-                return;
-            }
-        }
-        if (_playback.IsPlaying) _playback.Pause();
-        await _playback.StopAsync();
-        _autoAdvanceTimer.Stop();
-        _toastTimer.Stop();
-        ShowExportResult = false;
-        ExportFailures.Clear();
-        HasExportFailures = false;
-
-        // 2) 原文件移入回收站；失败时保留数据库记录，避免状态不一致
-        string filePath = video.FilePath;
-        bool recycled = false;
-        try
-        {
-            if (File.Exists(filePath))
-            {
-                Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
-                    filePath,
-                    Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
-                    Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-                recycled = !File.Exists(filePath);
-            }
-            else
-            {
-                recycled = true; // 文件已不在，仅清理记录
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "删除视频：移入回收站失败 {File}", filePath);
-            SetStatus("删除失败：无法将文件移入回收站（请确认文件未被其它程序占用）。", StatusTone.Error);
-            return;
-        }
-        if (!recycled)
-        {
-            SetStatus("删除失败：文件仍存在，未清理任务记录。", StatusTone.Error);
-            return;
-        }
-
-        // 3) 以数据库为准：删除未导出片段记录，保留已导出片段
-        List<ClipItem> exportedNow;
-        try
-        {
-            var clips = await _repo.GetClipsAsync(video.Id);
-            foreach (var clip in clips.Where(c => c.ExportStatus != ClipExportStatus.Exported))
-            {
-                await _repo.DeleteClipAsync(clip.Id);
-                if (!string.IsNullOrEmpty(clip.ThumbnailPath))
-                {
-                    try { if (File.Exists(clip.ThumbnailPath)) File.Delete(clip.ThumbnailPath); } catch { /* 忽略 */ }
-                }
-            }
-            exportedNow = clips.Where(c => c.ExportStatus == ClipExportStatus.Exported).ToList();
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "删除视频：清理未导出片段失败");
-            SetStatus("删除失败：" + ex.Message, StatusTone.Error);
-            return;
-        }
-
-        // 4) 视频记录：有已导出片段则保留记录并标记完成；否则删除视频记录
-        try
-        {
-            if (exportedNow.Count > 0)
-            {
-                video.Status = VideoStatus.Completed;
-                video.InPointMs = null;
-                video.OutPointMs = null;
-                video.ErrorMessage = null;
-                video.UpdatedAt = DateTimeOffset.Now;
-                await _repo.UpdateVideoAsync(video);
-            }
-            else
-            {
-                await _repo.DeleteVideosAsync(new[] { video.Id });
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "删除视频：更新视频记录失败");
-            SetStatus("删除失败：" + ex.Message, StatusTone.Error);
-            return;
-        }
-
-        // 5) 在线视频：释放缓存引用
-        if (video.IsOnline && !string.IsNullOrWhiteSpace(video.OnlineTaskId))
-            await _owner.ReleaseOnlineTaskAsync(video.OnlineTaskId!);
-
-        // 6) 从当前会话列表移除
-        _current = null;
-        _currentRow = null;
-        _clips = new List<ClipItem>();
-        Clips.Clear();
-        WaveformImage = null;
-        _videos.RemoveAll(v => v.Id == video.Id);
-        RebuildVideoRows();
-        ApplyMarks(null, null);
-        DurationMs = 0;
-        SetCurrentTime(0);
-        IsPlaying = false;
-        RaiseCurrentVideoProps();
-        RaiseClipProps();
-        await RefreshTaskStatsAsync();
-
-        string doneText = $"已将「{video.FileName}」移入回收站" + (exportedNow.Count > 0 ? $"（保留 {exportedNow.Count} 个已导出片段）" : "");
         Log.Information("[Cut] {Text}", doneText);
         ShowToastNow(doneText, false);
         SetStatus(doneText + " · 正在切换到下一个视频…", StatusTone.Info);

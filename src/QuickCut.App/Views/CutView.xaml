@@ -451,24 +451,22 @@
                                ToolTip="{Binding StatusMessage}" />
                 </StackPanel>
 
-                <!-- 处理状态 -->
-                <!-- 删除视频（回收站） + 完成当前视频 -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource DangerButtonStyle}" Height="44" Padding="11,0" Margin="0,0,8,0" FontSize="12.5"
-                            Command="{Binding DeleteVideoCommand}"
-                            ToolTip="删除当前视频（原文件移入回收站，可还原）">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE107;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
-                            <TextBlock Text="删除视频" Margin="7,0,0,0" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                    <Button Style="{StaticResource PrimaryButtonStyle}" Height="44" Padding="18,0" Command="{Binding CompleteVideoCommand}"
-                            ToolTip="批量导出列表中的片段，全部成功后进入下一个视频">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
-                            <TextBlock Text="完成当前视频" Margin="9,0,0,0" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
+                <!-- 右下角：原片段处理（保留 / 放弃）；原文件夹始终保持原样 -->
+                <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <TextBlock Text="原片段" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Right" Margin="0,0,0,4" />
+                    <StackPanel Orientation="Horizontal">
+                        <Button Style="{StaticResource PrimaryButtonStyle}" Height="40" Padding="16,0" Command="{Binding KeepOriginalCommand}"
+                                ToolTip="保留原片段：完整原视频 + 已筛选片段一起导出到「_处理后」；全部成功后才标记完成（full_saved）">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
+                                <TextBlock Text="保留" Margin="7,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource SecondaryButtonStyle}" Height="40" Padding="16,0" Margin="8,0,0,0" Command="{Binding DropOriginalCommand}"
+                                ToolTip="放弃原片段：只把已筛选片段导出到「_处理后」，原视频留在原文件夹；全部成功后才标记完成（trimmed）">
+                            <TextBlock Text="放弃" VerticalAlignment="Center" />
+                        </Button>
+                    </StackPanel>
                 </StackPanel>
             </Grid>
         </Border>
@@ -495,7 +493,7 @@
                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="正在导出片段（Stream Copy）" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock Text="{Binding ExportOverlayTitle}" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
                         </StackPanel>
                     </StackPanel>
 

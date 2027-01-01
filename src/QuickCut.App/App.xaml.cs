@@ -57,6 +57,9 @@ public partial class App : Application
                 sp.GetRequiredService<IFfmpegTools>(),
                 sp.GetRequiredService<IMediaAnalyzer>(),
                 sp.GetRequiredService<ILogger>()));
+            services.AddSingleton<IFullVideoExportService>(sp => new FullVideoExportService(
+                sp.GetRequiredService<IMediaAnalyzer>(),
+                sp.GetRequiredService<ILogger>()));
             services.AddSingleton<ISettingsService>(sp => new SettingsService(sp.GetRequiredService<IQuickCutRepository>()));
 
             // 在线视频模块（可选模块，独立解析器与独立缓存目录；本地粗剪完全不依赖它）
