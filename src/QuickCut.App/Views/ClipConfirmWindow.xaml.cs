@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using LibVLCSharp.Shared;
@@ -7,7 +7,7 @@ using Serilog;
 
 namespace QuickCut.App.Views;
 
-public partial class ClipConfirmWindow : Window
+public partial class ClipConfirmWindow : Wpf.Ui.Controls.FluentWindow
 {
     private readonly ClipConfirmViewModel _vm;
     private LibVLC? _libVlc;

@@ -1,9 +1,9 @@
-using System.Windows;
+﻿using System.Windows;
 using QuickCut.App.ViewModels;
 
 namespace QuickCut.App.Views;
 
-public partial class TagManagerWindow : Window
+public partial class TagManagerWindow : Wpf.Ui.Controls.FluentWindow
 {
     private readonly TagManagerViewModel _vm;
     private bool _closing;

@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -31,17 +31,17 @@ public sealed class MessageWindow : Window
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
-        Background = Res("WindowBgBrush", "#0D0D14");
-        Foreground = Res("TextPrimaryBrush", "#F5F3FA");
+        Background = Res("WindowBgBrush", "#202020");
+        Foreground = Res("TextPrimaryBrush", "#FFFFFF");
         FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
         UseLayoutRounding = true;
         WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 44, ResizeBorderThickness = new Thickness(0), GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false });
 
         var root = new Border
         {
-            BorderBrush = Res("BorderStrongBrush", "#3B3B52"),
+            BorderBrush = Res("BorderStrongBrush", "#4F4F4F"),
             BorderThickness = new Thickness(1),
-            Background = Res("WindowBgBrush", "#0D0D14")
+            Background = Res("WindowBgBrush", "#202020")
         };
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
@@ -51,7 +51,7 @@ public sealed class MessageWindow : Window
         root.Child = grid;
 
         // 标题栏
-        var header = new Grid { Background = Res("SidebarBrush", "#101019") };
+        var header = new Grid { Background = Res("SidebarBrush", "#1B1B1B") };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.Children.Add(new TextBlock
@@ -59,7 +59,7 @@ public sealed class MessageWindow : Window
             Text = title,
             FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = Res("TextPrimaryBrush", "#F5F3FA"),
+            Foreground = Res("TextPrimaryBrush", "#FFFFFF"),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(18, 0, 0, 0)
         });
@@ -82,7 +82,7 @@ public sealed class MessageWindow : Window
             FontSize = 13.5,
             LineHeight = 22,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = Res("TextPrimaryBrush", "#F5F3FA"),
+            Foreground = Res("TextPrimaryBrush", "#FFFFFF"),
             Margin = new Thickness(22, 18, 22, 6)
         };
         Grid.SetRow(body, 1);
@@ -94,7 +94,7 @@ public sealed class MessageWindow : Window
             var suppress = new CheckBox
             {
                 Content = "本次软件运行期间不再弹出确认提醒",
-                Foreground = Res("TextSecondaryBrush", "#A8A8BE"),
+                Foreground = Res("TextSecondaryBrush", "#C8C8C8"),
                 FontSize = 12,
                 Margin = new Thickness(22, 0, 22, 2)
             };

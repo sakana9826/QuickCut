@@ -4,10 +4,14 @@
              xmlns:infra="clr-namespace:QuickCut.App.Infrastructure"
              xmlns:vm="clr-namespace:QuickCut.App.ViewModels"
              xmlns:views="clr-namespace:QuickCut.App.Views"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              ShutdownMode="OnMainWindowClose">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
+                <!-- WPF UI（Fluent / Win11 风格）：先加载主题与控件样式，再用 QuickCut 自己的语义色令牌覆盖配色 -->
+                <ui:ThemesDictionary Theme="Dark" />
+                <ui:ControlsDictionary />
                 <ResourceDictionary Source="Themes/Styles.xaml" />
                 <ResourceDictionary Source="Themes/Dark.xaml" />
             </ResourceDictionary.MergedDictionaries>

@@ -1,42 +1,42 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- QuickCut · OLED Midnight theme -->
-    <SolidColorBrush x:Key="WindowBgBrush" Color="#030305" />
-    <SolidColorBrush x:Key="SidebarBrush" Color="#06060A" />
-    <SolidColorBrush x:Key="SurfaceBrush" Color="#0B0B10" />
-    <SolidColorBrush x:Key="Surface2Brush" Color="#121218" />
-    <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#1B1B25" />
-    <SolidColorBrush x:Key="SurfacePressedBrush" Color="#252532" />
-    <SolidColorBrush x:Key="InputBgBrush" Color="#07070B" />
-    <SolidColorBrush x:Key="BorderBrush" Color="#20202B" />
-    <SolidColorBrush x:Key="BorderStrongBrush" Color="#30303F" />
-    <SolidColorBrush x:Key="DividerBrush" Color="#1B1B26" />
-    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F5F3FA" />
-    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#A9A5BD" />
-    <SolidColorBrush x:Key="TextMutedBrush" Color="#716D84" />
+    <!-- QuickCut · OLED Midnight theme（Fluent 纯黑基调 + 紫色强调色） -->
+    <SolidColorBrush x:Key="WindowBgBrush" Color="#0A0A0A" />
+    <SolidColorBrush x:Key="SidebarBrush" Color="#0E0E0E" />
+    <SolidColorBrush x:Key="SurfaceBrush" Color="#171717" />
+    <SolidColorBrush x:Key="Surface2Brush" Color="#202020" />
+    <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#2A2A2A" />
+    <SolidColorBrush x:Key="SurfacePressedBrush" Color="#343434" />
+    <SolidColorBrush x:Key="InputBgBrush" Color="#1B1B1B" />
+    <SolidColorBrush x:Key="BorderBrush" Color="#2E2E2E" />
+    <SolidColorBrush x:Key="BorderStrongBrush" Color="#414141" />
+    <SolidColorBrush x:Key="DividerBrush" Color="#262626" />
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#C4C4C4" />
+    <SolidColorBrush x:Key="TextMutedBrush" Color="#8A8A8A" />
     <SolidColorBrush x:Key="TextOnAccentBrush" Color="#FFFFFF" />
     <SolidColorBrush x:Key="AccentBrush" Color="#8B5CF6" />
     <SolidColorBrush x:Key="AccentHoverBrush" Color="#9E7DFA" />
     <SolidColorBrush x:Key="AccentPressedBrush" Color="#7A4BE8" />
-    <SolidColorBrush x:Key="AccentSoftBrush" Color="#231B3D" />
-    <SolidColorBrush x:Key="AccentBorderBrush" Color="#473672" />
-    <SolidColorBrush x:Key="SuccessBrush" Color="#4ADE80" />
-    <SolidColorBrush x:Key="SuccessSoftBrush" Color="#0F2A1F" />
-    <SolidColorBrush x:Key="SuccessBorderBrush" Color="#1F4D37" />
-    <SolidColorBrush x:Key="WarningBrush" Color="#FBBF24" />
-    <SolidColorBrush x:Key="WarningSoftBrush" Color="#2F240F" />
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="#261E40" />
+    <SolidColorBrush x:Key="AccentBorderBrush" Color="#4B3A7E" />
+    <SolidColorBrush x:Key="SuccessBrush" Color="#6CCB5F" />
+    <SolidColorBrush x:Key="SuccessSoftBrush" Color="#13261A" />
+    <SolidColorBrush x:Key="SuccessBorderBrush" Color="#235038" />
+    <SolidColorBrush x:Key="WarningBrush" Color="#F5C451" />
+    <SolidColorBrush x:Key="WarningSoftBrush" Color="#30270F" />
     <SolidColorBrush x:Key="DangerBrush" Color="#F87171" />
-    <SolidColorBrush x:Key="DangerSoftBrush" Color="#33171D" />
-    <SolidColorBrush x:Key="DangerBorderBrush" Color="#52252D" />
-    <SolidColorBrush x:Key="InfoBrush" Color="#38BDF8" />
-    <SolidColorBrush x:Key="InfoSoftBrush" Color="#0F2532" />
+    <SolidColorBrush x:Key="DangerSoftBrush" Color="#2E161B" />
+    <SolidColorBrush x:Key="DangerBorderBrush" Color="#4E222A" />
+    <SolidColorBrush x:Key="InfoBrush" Color="#60CDFF" />
+    <SolidColorBrush x:Key="InfoSoftBrush" Color="#0E2230" />
     <SolidColorBrush x:Key="VideoBgBrush" Color="#000000" />
-    <SolidColorBrush x:Key="OverlayBackdropBrush" Color="#F0000003" />
-    <SolidColorBrush x:Key="TimelineTrackBrush" Color="#1D1D2A" />
-    <SolidColorBrush x:Key="ScrollThumbBrush" Color="#33334A" />
-    <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#4C4C70" />
-    <SolidColorBrush x:Key="InPointBrush" Color="#38BDF8" />
+    <SolidColorBrush x:Key="OverlayBackdropBrush" Color="#E6000000" />
+    <SolidColorBrush x:Key="TimelineTrackBrush" Color="#262626" />
+    <SolidColorBrush x:Key="ScrollThumbBrush" Color="#3E3E3E" />
+    <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#5A5A5A" />
+    <SolidColorBrush x:Key="InPointBrush" Color="#60CDFF" />
     <SolidColorBrush x:Key="OutPointBrush" Color="#FB7185" />
-    <SolidColorBrush x:Key="KbdBgBrush" Color="#15151F" />
-    <SolidColorBrush x:Key="KbdBorderBrush" Color="#2A2A3D" />
+    <SolidColorBrush x:Key="KbdBgBrush" Color="#1C1C1C" />
+    <SolidColorBrush x:Key="KbdBorderBrush" Color="#333333" />
 </ResourceDictionary>

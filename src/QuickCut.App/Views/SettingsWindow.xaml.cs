@@ -1,10 +1,10 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Input;
 using QuickCut.App.ViewModels;
 
 namespace QuickCut.App.Views;
 
-public partial class SettingsWindow : Window
+public partial class SettingsWindow : Wpf.Ui.Controls.FluentWindow
 {
     private readonly SettingsViewModel _vm;
     private bool _closing;

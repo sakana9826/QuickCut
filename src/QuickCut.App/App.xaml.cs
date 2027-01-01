@@ -43,6 +43,15 @@ public partial class App : Application
                     shared: true,
                     outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {Message:lj}{NewLine}{Exception}")
                 .CreateLogger();
+            // 让 WPF UI 的 Fluent 控件（复选框、输入框焦点线、开关等）也使用 QuickCut 的紫色强调色
+            try
+            {
+                Wpf.Ui.Appearance.ApplicationAccentColorManager.Apply(
+                    System.Windows.Media.Color.FromRgb(0x8B, 0x5C, 0xF6),
+                    Wpf.Ui.Appearance.ApplicationTheme.Dark);
+            }
+            catch (Exception ex) { Log.Warning(ex, "应用强调色失败"); }
+
             Log.Information("QuickCut 启动，数据目录 {Dir}", paths.RootDirectory);
 
             var services = new ServiceCollection();

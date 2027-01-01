@@ -1,4 +1,4 @@
-<UserControl x:Class="QuickCut.App.Views.HomeView"
+﻿<UserControl x:Class="QuickCut.App.Views.HomeView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -19,7 +19,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd" CornerRadius="12" Background="{TemplateBinding Background}"
+                        <Border x:Name="Bd" CornerRadius="8" Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter />
@@ -86,7 +86,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="{Binding ScopeTitle}" FontSize="28" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="{Binding ScopeTitle}" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </StackPanel>
                     <!-- 唯一新建任务入口：悬停或点击展开下拉菜单选择任务来源 -->
                     <Grid x:Name="NewTaskMenu" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right"

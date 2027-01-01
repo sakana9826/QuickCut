@@ -10,11 +10,14 @@
     <RootNamespace>QuickCut.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\quickcut.ico</ApplicationIcon>
-    <Version>1.4.3</Version>
+    <Version>1.5.0</Version>
     <Product>QuickCut</Product>
     <Description>QuickCut · 视频粗剪工具</Description>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
   </PropertyGroup>
+
+  <ItemGroup>
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\QuickCut.Core\QuickCut.Core.csproj" />
@@ -27,6 +30,7 @@
     <PackageReference Include="Serilog" Version="4.4.2" />
     <PackageReference Include="Serilog.Sinks.File" Version="6.0.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
+    <PackageReference Include="WPF-UI" Version="4.3.0" />
   </ItemGroup>
 
 </Project>

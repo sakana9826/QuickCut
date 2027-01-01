@@ -10,7 +10,7 @@ using Serilog;
 
 namespace QuickCut.App;
 
-public partial class MainWindow : Window
+public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 {
     private readonly MainViewModel _vm;
     private bool _closeConfirmed;
@@ -29,7 +29,6 @@ public partial class MainWindow : Window
             try { await _vm.InitializeAsync(); }
             catch (Exception ex) { Log.Error(ex, "初始化失败"); }
         };
-        StateChanged += (_, _) => UpdateMaximizeGlyph();
         Closing += OnClosing;
         PreviewKeyDown += (_, e) =>
         {
@@ -136,21 +135,6 @@ public partial class MainWindow : Window
     }
 
     private void DrawerCloseButton_Click(object sender, RoutedEventArgs e) => _vm.CloseDrawerCommand.Execute(null);
-
-    private void UpdateMaximizeGlyph()
-    {
-        MaxButton.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
-        MaxButton.ToolTip = WindowState == WindowState.Maximized ? "还原" : "最大化";
-    }
-
-    private void MinButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
-
-    private void MaxButton_Click(object sender, RoutedEventArgs e)
-    {
-        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-    }
-
-    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
 
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
